@@ -41,6 +41,13 @@
 
       document.documentElement.setAttribute('data-os', os);
       document.documentElement.setAttribute('data-mode', mode);
+
+      // ★ モバイルのナビ表示（'hamburger' / 'bottombar'）
+      var navStyle = 'hamburger';
+      try {
+        if (localStorage.getItem('nav-style-preference') === 'bottombar') navStyle = 'bottombar';
+      } catch (e) {}
+      document.documentElement.setAttribute('data-nav', navStyle);
     })();
   </script>
 
@@ -3380,6 +3387,27 @@ input[type="file"].cfi-hidden {
         <div class="design-option-check">✓</div>
       </div>
 
+      <!-- ===== モバイル表示セクション ===== -->
+      <h4 style="margin: 24px 0 10px 0; font-size: 0.9rem; opacity: 0.7; border-top: 1px solid rgba(128,128,128,0.25); padding-top: 16px;">モバイル表示</h4>
+
+      <div class="design-option" data-nav-option="hamburger" onclick="applyNavStyle('hamburger')">
+        <div class="design-option-icon">🍔</div>
+        <div class="design-option-info">
+          <div class="design-option-title">ハンバーガーメニュー</div>
+          <div class="design-option-desc">メニューボタンから開く（従来通り）</div>
+        </div>
+        <div class="design-option-check">✓</div>
+      </div>
+
+      <div class="design-option" data-nav-option="bottombar" onclick="applyNavStyle('bottombar')">
+        <div class="design-option-icon">📱</div>
+        <div class="design-option-info">
+          <div class="design-option-title">下部バー</div>
+          <div class="design-option-desc">画面下に固定表示（スライド切替対応）</div>
+        </div>
+        <div class="design-option-check">✓</div>
+      </div>
+
       <div style="text-align: right; margin-top: 20px;">
         <button class="btn btn-secondary" onclick="closeModal('design-settings-modal')">閉じる</button>
       </div>
@@ -3632,45 +3660,55 @@ document.addEventListener('click', function (e) {
 });
 var GAS_URL = "https://kakuusha-gai.paapaapaa810.workers.dev";
 
-// ★ 起動時からローディングを表示（BANチェック完了まで隠さない）
+// ★ 起動時ローディング：まず中央の軽い表示、500ms以上かかったら全画面（フェード付き）
 window._bootLoadingActive = true;
-(function () {
-  var el = document.getElementById('global-loading');
-  if (el) el.style.display = 'flex';
-})();
+setTimeout(function () { if (window._bootLoadingActive) showLoading(); }, 0);
 
 const currentAbortControllers = {};   // ★ action ごとに保持
 let currentSelectedMakerId = null;
     // ローディング状態管理カウンター
     let activeApiRequests = 0;
     
+let _kxLoadingTimer = null;
+let _kxOverlayTimer = null;
+function _kxShowFullLoading() {
+  const el = document.getElementById('global-loading');
+  if (!el) return;
+  if (_kxOverlayTimer) { clearTimeout(_kxOverlayTimer); _kxOverlayTimer = null; }
+  el.style.display = 'flex';
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('kx-on')));
+}
+function _kxHideFullLoading() {
+  const el = document.getElementById('global-loading');
+  if (!el) return;
+  el.classList.remove('kx-on');
+  if (_kxOverlayTimer) clearTimeout(_kxOverlayTimer);
+  _kxOverlayTimer = setTimeout(() => { if (!el.classList.contains('kx-on')) el.style.display = 'none'; }, 320);
+}
 function showLoading(text = "データを処理中...", subText = "") {
   activeApiRequests++;
-  const loadingEl = document.getElementById('global-loading');
-  if (loadingEl) {
-    loadingEl.style.display = 'flex';
-
-    // 前回の ping をローディング画面に表示
-    const pingVal = document.getElementById('loading-ping-value');
-    if (pingVal) {
-      if (_gasPingStats.avg !== null) {
-        pingVal.textContent = _gasPingStats.avg + ' ms (平均)';
-      } else if (_gasPingStats.last !== null) {
-        pingVal.textContent = _gasPingStats.last + ' ms';
-      } else {
-        pingVal.textContent = '計測中...';
+  // ★ まず中央の軽い表示（操作はブロックしない）
+  const pill = document.getElementById('kx-loading-pill');
+  if (pill) pill.classList.add('on');
+  if (activeApiRequests === 1) {
+    // ★ 500ms以上かかったら全画面ローディングへ切り替え（0.3秒フェード）
+    _kxLoadingTimer = setTimeout(() => {
+      if (activeApiRequests > 0) {
+        const p2 = document.getElementById('kx-loading-pill');
+        if (p2) p2.classList.remove('on');
+        _kxShowFullLoading();
       }
-    }
+    }, 500);
   }
 }
 function hideLoading() {
   activeApiRequests--;
   if (activeApiRequests <= 0) {
     activeApiRequests = 0;
-    // ★ 起動ローディング中は隠さない
-    if (window._bootLoadingActive) return;
-    const loadingEl = document.getElementById('global-loading');
-    if (loadingEl) loadingEl.style.display = 'none';
+    if (_kxLoadingTimer) { clearTimeout(_kxLoadingTimer); _kxLoadingTimer = null; }
+    const pill = document.getElementById('kx-loading-pill');
+    if (pill) pill.classList.remove('on');
+    _kxHideFullLoading();
   }
 }
     // ============================================================
@@ -6885,6 +6923,20 @@ function applyDesignTheme(theme) {
 }
 
 // ★ カラーモードを適用（即時切替 + 保存）
+const NAV_STORAGE_KEY = 'nav-style-preference';
+function applyNavStyle(style) {
+  const nav = style === 'bottombar' ? 'bottombar' : 'hamburger';
+  document.documentElement.setAttribute('data-nav', nav);
+  try { localStorage.setItem(NAV_STORAGE_KEY, nav); } catch (e) { console.warn('ナビ設定の保存に失敗しました', e); }
+  updateNavSelection(nav);
+  if (window._kxUpdateTabPill) setTimeout(window._kxUpdateTabPill, 80);
+}
+function updateNavSelection(style) {
+  document.querySelectorAll('.design-option[data-nav-option]').forEach(function (el) {
+    el.classList.toggle('selected', el.dataset.navOption === style);
+  });
+}
+
 function applyColorMode(mode) {
   document.documentElement.setAttribute('data-mode', mode);
   try {
@@ -7150,8 +7202,7 @@ function triggerInitialLoad() {
   // ★ 車両ロードが完了したら、起動ローディングを解除
   loadHomeCars().finally(() => {
     window._bootLoadingActive = false;
-    var el = document.getElementById('global-loading');
-    if (el) el.style.display = 'none';
+    hideLoading();
   });
 
   loadAnnouncement();
@@ -7528,6 +7579,7 @@ window._bannedCheckInProgress = true;
   </div>
 </div>
 
+<div id="kx-loading-pill"><div class="kx-spinner"></div><span>読み込み中...</span></div>
 <!-- ===== 架空車街 アニメーション層（Apple風スムーズ化・追加CSS/JS） ===== -->
 <style id="kakusha-anim-layer">
 :root { --kx-ease: cubic-bezier(0.32, 0.72, 0.24, 1); }
@@ -7587,6 +7639,56 @@ input, select, textarea { transition: border-color 0.25s ease, box-shadow 0.25s 
   .tab-menu.open .tab-button:nth-of-type(6) { transition-delay: 0.25s; }
 }
 
+/* --- ローディング：中央の軽い表示（操作可）→ 500ms超で全画面（0.3秒フェード） --- */
+#global-loading { opacity: 0; transition: opacity 0.3s ease; }
+#global-loading.kx-on { opacity: 1; }
+#kx-loading-pill { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9998; display: flex; align-items: center; gap: 9px; padding: 10px 18px; border-radius: 999px; background: rgba(18, 22, 38, 0.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.14); color: #fff; font-size: 0.85rem; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
+#kx-loading-pill.on { opacity: 1; }
+.kx-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: var(--main-color, #00d2ff); animation: kxSpin 0.7s linear infinite; flex: 0 0 auto; }
+@keyframes kxSpin { to { transform: rotate(360deg); } }
+
+/* --- Liquid Glass（Cupertino / data-os="ios"）テーマ限定：ボタンの軽い発光 --- */
+html[data-os="ios"] .btn { transition: transform 0.18s var(--kx-ease), background-color 0.25s ease, box-shadow 0.25s ease, filter 0.25s ease, opacity 0.25s ease; }
+html[data-os="ios"] .btn:active { box-shadow: 0 0 16px rgba(0, 210, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.25); filter: brightness(1.13); }
+html[data-os="ios"] .btn.kx-pulling { transition: none !important; }
+html[data-os="ios"] .btn.kx-release { transition: transform 0.3s cubic-bezier(0.25, 1.6, 0.35, 1), background-color 0.25s ease, box-shadow 0.25s ease, filter 0.25s ease !important; }
+
+/* --- タブバー：選択範囲だけが「今までの選択中スタイル」になるクリップ方式（iOS風） --- */
+/* 実ボタンの選択中スタイルは無効化し、選択範囲内のクローンだけが色づく */
+.tab-menu.kx-clip-on .tab-button.active { background: transparent !important; box-shadow: none !important; border-bottom-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; color: #aaa !important; }
+html[data-os="android"] .tab-menu.kx-clip-on .tab-button.active { color: #BFC8CB !important; }
+html[data-os="default"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: #607585 !important; }
+html[data-os="windows"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: rgba(0, 0, 0, 0.6) !important; }
+html[data-os="android"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: #3f484b !important; }
+html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: #8e8e93 !important; }
+#kx-tab-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+#kx-tab-window { position: absolute; top: 0; bottom: 0; overflow: hidden; transition: left 0.45s cubic-bezier(0.32, 0.72, 0.24, 1), width 0.45s cubic-bezier(0.32, 0.72, 0.24, 1), opacity 0.25s ease; }
+#kx-tab-window.kx-dragging { transition: none; }
+#kx-tab-clones { position: absolute; top: 0; bottom: 0; }
+#kx-tab-clones .kx-clone { position: absolute; margin: 0 !important; pointer-events: none; }
+@media (max-width: 768px) { #kx-tab-clip { display: none; } }
+
+/* --- モバイル：下部バー表示（設定で切替・data-nav="bottombar"） --- */
+@media (max-width: 768px) {
+  html[data-nav="bottombar"] .tab-menu {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto;
+    max-height: none !important; overflow: hidden;
+    flex-wrap: nowrap; justify-content: space-around; align-items: stretch;
+    border-bottom: none; border-top: 1px solid rgba(128, 128, 128, 0.25);
+    z-index: 900; padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25);
+  }
+  html[data-nav="bottombar"] .tab-menu .hamburger { display: none !important; }
+  html[data-nav="bottombar"] #announcement-mobile { display: none !important; }
+  html[data-nav="bottombar"] .tab-menu .tab-button {
+    opacity: 1 !important; transform: none !important; pointer-events: auto !important;
+    flex: 1 1 0; text-align: center; font-size: 0.78rem; padding: 12px 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html[data-nav="bottombar"] #kx-tab-clip { display: block; }
+  html[data-nav="bottombar"] body { padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
+}
+
 /* --- モーション軽減設定の端末では無効化 --- */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -7607,6 +7709,7 @@ input, select, textarea { transition: border-color 0.25s ease, box-shadow 0.25s 
     var fromIdx = activeEl ? order.indexOf(activeEl.id) : -1;
     var toIdx = order.indexOf(tabId);
     var result = prev(tabId, push);
+    if (window._kxUpdateTabPill) { window._kxUpdateTabPill(); setTimeout(window._kxUpdateTabPill, 60); }
     if (toIdx >= 0 && fromIdx >= 0 && toIdx !== fromIdx) {
       var el = document.getElementById(tabId);
       if (el) {
@@ -7617,6 +7720,157 @@ input, select, textarea { transition: border-color 0.25s ease, box-shadow 0.25s 
     }
     return result;
   };
+})();
+
+// タブバー：選択範囲だけが選択中スタイルになるクリップ＋スライド吸着（iOS風・下部バーでも有効）
+(function () {
+  var menu = document.getElementById('tabMenu');
+  if (!menu) return;
+  var clip = document.createElement('div'); clip.id = 'kx-tab-clip';
+  var win = document.createElement('div'); win.id = 'kx-tab-window';
+  var clones = document.createElement('div'); clones.id = 'kx-tab-clones';
+  win.appendChild(clones); clip.appendChild(win); menu.appendChild(clip);
+
+  function isBottomBar() { return document.documentElement.getAttribute('data-nav') === 'bottombar'; }
+  function slideEnabled() { return window.innerWidth > 768 || isBottomBar(); }
+  function visibleBtns() {
+    return Array.prototype.filter.call(menu.querySelectorAll('.tab-button'), function (b) { return b.getClientRects().length > 0; });
+  }
+  function tabIdOf(btn) { return btn.id === 'mypage-tab' ? 'mypage' : btn.id.replace('tab-btn-', ''); }
+
+  function rebuildClones() {
+    clones.innerHTML = '';
+    clones.style.width = menu.scrollWidth + 'px';
+    visibleBtns().forEach(function (b) {
+      var c = document.createElement('button');
+      c.type = 'button';
+      c.className = 'tab-button active kx-clone';
+      c.textContent = b.textContent;
+      c.style.left = b.offsetLeft + 'px';
+      c.style.top = b.offsetTop + 'px';
+      c.style.width = b.offsetWidth + 'px';
+      c.style.height = b.offsetHeight + 'px';
+      clones.appendChild(c);
+    });
+  }
+  function setWin(left, width) {
+    win.style.left = left + 'px';
+    win.style.width = width + 'px';
+    clones.style.left = (-left) + 'px';
+  }
+  function update() {
+    if (!slideEnabled()) { menu.classList.remove('kx-clip-on'); win.style.opacity = '0'; return; }
+    menu.classList.add('kx-clip-on');
+    rebuildClones();
+    var active = menu.querySelector('.tab-button.active');
+    if (active && active.getClientRects().length > 0) {
+      win.style.opacity = '1';
+      setWin(active.offsetLeft, active.offsetWidth);
+    } else {
+      win.style.opacity = '0';
+    }
+  }
+  window._kxUpdateTabPill = update;
+  window.addEventListener('resize', update);
+  window.addEventListener('load', function () { update(); setTimeout(update, 350); });
+  new MutationObserver(function () { setTimeout(update, 30); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-os', 'data-mode', 'data-nav'] });
+  var kxTabObserver = new MutationObserver(function () { setTimeout(update, 30); });
+  kxTabObserver.observe(menu, { attributes: true, attributeFilter: ['class', 'style'] });
+  menu.querySelectorAll('.tab-button').forEach(function (b) { kxTabObserver.observe(b, { attributes: true, attributeFilter: ['class', 'style'] }); });
+  setTimeout(update, 300);
+
+  var drag = null, suppressClick = false;
+  function nearest(clientX) {
+    var best = null, bestD = Infinity;
+    visibleBtns().forEach(function (b) {
+      var r = b.getBoundingClientRect();
+      var d = Math.abs(r.left + r.width / 2 - clientX);
+      if (d < bestD) { bestD = d; best = b; }
+    });
+    return best;
+  }
+  menu.addEventListener('pointerdown', function (e) {
+    if (!slideEnabled() || (e.button !== undefined && e.button !== 0)) return;
+    drag = { x0: e.clientX, moved: false, target: null, id: e.pointerId };
+  });
+  menu.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    if (!drag.moved && Math.abs(e.clientX - drag.x0) > 5) {
+      drag.moved = true;
+      try { menu.setPointerCapture(drag.id); } catch (_) {}
+    }
+    if (!drag.moved) return;
+    var b = nearest(e.clientX);
+    if (!b) return;
+    drag.target = b;
+    // 指の位置を中心に、選択範囲が連続的に追随する（項目単位でカクつかない）
+    var menuRect = menu.getBoundingClientRect();
+    var w = b.offsetWidth;
+    var center = e.clientX - menuRect.left + menu.scrollLeft;
+    var left = Math.max(0, Math.min(menu.scrollWidth - w, center - w / 2));
+    win.classList.add('kx-dragging');
+    win.style.opacity = '1';
+    setWin(left, w);
+  });
+  function endDrag() {
+    if (!drag) return;
+    var target = drag.target, moved = drag.moved;
+    drag = null;
+    win.classList.remove('kx-dragging');
+    if (moved && target) {
+      suppressClick = true;
+      setTimeout(function () { suppressClick = false; }, 80);
+      window.switchTab(tabIdOf(target));
+    }
+    setTimeout(update, 40);
+  }
+  menu.addEventListener('pointerup', endDrag);
+  menu.addEventListener('pointercancel', endDrag);
+  window.addEventListener('pointerup', function () { if (drag && !drag.moved) drag = null; });
+  menu.addEventListener('click', function (e) { if (suppressClick) { e.preventDefault(); e.stopPropagation(); } }, true);
+})();
+
+// デザイン設定モーダルの「モバイル表示」の選択状態を保存値で初期化
+(function () {
+  var saved = 'hamburger';
+  try { if (localStorage.getItem('nav-style-preference') === 'bottombar') saved = 'bottombar'; } catch (e) {}
+  if (typeof updateNavSelection === 'function') updateNavSelection(saved);
+})();
+
+// Liquid Glass テーマ限定：ボタンを引っ張ると数pxだけ引き伸びて、離すとバネで戻る
+(function () {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var current = null, suppress = false;
+  document.addEventListener('pointerdown', function (e) {
+    if (document.documentElement.getAttribute('data-os') !== 'ios') return;
+    var btn = e.target.closest ? e.target.closest('.btn') : null;
+    if (!btn) return;
+    current = { el: btn, x0: e.clientX, y0: e.clientY };
+    btn.classList.add('kx-pulling');
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!current) return;
+    var rawX = e.clientX - current.x0, rawY = e.clientY - current.y0;
+    // 硬いゴム：抵抗が強く、引くほど伸び率が鈍る（漸近するので「急に止まる」感じにならない）
+    function stiff(v, max) { var o = max * (1 - Math.exp(-Math.abs(v) / 24)); return v < 0 ? -o : o; }
+    var cx = stiff(rawX, 7), cy = stiff(rawY, 5);
+    var s = 1 + Math.min(0.02, (Math.abs(cx) + Math.abs(cy)) * 0.002);
+    current.el.style.transform = 'translate(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px) scale(' + s.toFixed(3) + ')';
+    current.big = Math.abs(rawX) > 14 || Math.abs(rawY) > 14;
+  });
+  function release() {
+    if (!current) return;
+    var el = current.el, big = current.big;
+    current = null;
+    el.classList.remove('kx-pulling');
+    el.classList.add('kx-release');
+    el.style.transform = '';
+    setTimeout(function () { el.classList.remove('kx-release'); }, 550);
+    if (big) { suppress = true; setTimeout(function () { suppress = false; }, 80); }
+  }
+  document.addEventListener('pointerup', release);
+  document.addEventListener('pointercancel', release);
+  document.addEventListener('click', function (e) { if (suppress) { e.preventDefault(); e.stopPropagation(); } }, true);
 })();
 </script>
 
