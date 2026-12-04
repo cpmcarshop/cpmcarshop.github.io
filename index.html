@@ -7528,6 +7528,98 @@ window._bannedCheckInProgress = true;
   </div>
 </div>
 
+<!-- ===== 架空車街 アニメーション層（Apple風スムーズ化・追加CSS/JS） ===== -->
+<style id="kakusha-anim-layer">
+:root { --kx-ease: cubic-bezier(0.32, 0.72, 0.24, 1); }
+html { scroll-behavior: smooth; }
+
+/* --- タブ切り替え：方向つきスライド＋フェード --- */
+.tab-content.active { animation: kxTabFade 0.38s var(--kx-ease) both; }
+.tab-content.active.kx-from-right { animation-name: kxTabFromRight; animation-duration: 0.42s; }
+.tab-content.active.kx-from-left { animation-name: kxTabFromLeft; animation-duration: 0.42s; }
+@keyframes kxTabFade { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes kxTabFromRight { from { opacity: 0; transform: translateX(34px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes kxTabFromLeft { from { opacity: 0; transform: translateX(-34px); } to { opacity: 1; transform: translateX(0); } }
+
+/* --- モーダル：中身がふわっと浮き上がる（既存の背景フェードと併用） --- */
+.modal[style*="display: flex"] .modal-content,
+.modal[style*="display:flex"] .modal-content { animation: kxModalIn 0.34s var(--kx-ease) both; }
+@keyframes kxModalIn { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+
+/* --- カード：出現時に軽くずらしてフェードイン＋ホバーを滑らかに --- */
+.card-grid > .card { animation: kxCardIn 0.5s var(--kx-ease) backwards; transition: transform 0.35s var(--kx-ease), border-color 0.3s ease, box-shadow 0.35s ease; }
+.card-grid > .card:nth-child(2) { animation-delay: 0.04s; }
+.card-grid > .card:nth-child(3) { animation-delay: 0.08s; }
+.card-grid > .card:nth-child(4) { animation-delay: 0.12s; }
+.card-grid > .card:nth-child(5) { animation-delay: 0.16s; }
+.card-grid > .card:nth-child(6) { animation-delay: 0.20s; }
+.card-grid > .card:nth-child(7) { animation-delay: 0.24s; }
+.card-grid > .card:nth-child(8) { animation-delay: 0.28s; }
+.card-grid > .card:nth-child(9) { animation-delay: 0.32s; }
+.card-grid > .card:nth-child(n+10) { animation-delay: 0.36s; }
+.card-grid > .card:hover { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35); }
+@keyframes kxCardIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.card-img { animation: kxImgIn 0.5s ease both; }
+@keyframes kxImgIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* --- ボタン：押し心地（押した瞬間にわずかに沈む） --- */
+.btn { transition: transform 0.16s var(--kx-ease), background-color 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease; }
+.btn:active { transform: scale(0.96); }
+.tab-button { transition: color 0.25s ease, background-color 0.25s ease, border-color 0.25s ease, transform 0.16s var(--kx-ease); }
+.tab-button:active { transform: scale(0.97); }
+
+/* --- フォーム要素：フォーカスの変化を柔らかく --- */
+input, select, textarea { transition: border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease; }
+
+/* --- お知らせボックスの出現 --- */
+.notif-box { animation: kxFadeUp 0.4s var(--kx-ease) backwards; }
+@keyframes kxFadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+/* --- ハンバーガーメニュー（スマホ）：開閉を滑らかに＋項目が順にふわっと --- */
+@media (max-width: 768px) {
+  .tab-menu { transition: max-height 0.45s var(--kx-ease); }
+  .tab-menu .tab-button { opacity: 0; transform: translateY(-8px); pointer-events: none; transition: opacity 0.25s ease, transform 0.35s var(--kx-ease), color 0.25s ease, background-color 0.25s ease; }
+  .tab-menu.open .tab-button { opacity: 1; transform: translateY(0); pointer-events: auto; }
+  .tab-menu.open .tab-button:nth-of-type(2) { transition-delay: 0.05s; }
+  .tab-menu.open .tab-button:nth-of-type(3) { transition-delay: 0.10s; }
+  .tab-menu.open .tab-button:nth-of-type(4) { transition-delay: 0.15s; }
+  .tab-menu.open .tab-button:nth-of-type(5) { transition-delay: 0.20s; }
+  .tab-menu.open .tab-button:nth-of-type(6) { transition-delay: 0.25s; }
+}
+
+/* --- モーション軽減設定の端末では無効化 --- */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .tab-content.active, .tab-content.active.kx-from-right, .tab-content.active.kx-from-left,
+  .modal[style*="display: flex"] .modal-content, .modal[style*="display:flex"] .modal-content,
+  .card-grid > .card, .notif-box, .card-img { animation: none !important; }
+  .btn:active, .tab-button:active { transform: none; }
+}
+</style>
+<script>
+// タブ切り替えに方向（右へ進む／左へ戻る）を持たせるための薄いラッパー
+(function () {
+  var order = ['home', 'search', 'makers', 'ranking', 'mypage'];
+  var prev = window.switchTab;
+  if (typeof prev !== 'function') return;
+  window.switchTab = function (tabId, push) {
+    var activeEl = document.querySelector('.tab-content.active');
+    var fromIdx = activeEl ? order.indexOf(activeEl.id) : -1;
+    var toIdx = order.indexOf(tabId);
+    var result = prev(tabId, push);
+    if (toIdx >= 0 && fromIdx >= 0 && toIdx !== fromIdx) {
+      var el = document.getElementById(tabId);
+      if (el) {
+        el.classList.remove('kx-from-right', 'kx-from-left');
+        void el.offsetWidth;
+        el.classList.add(toIdx > fromIdx ? 'kx-from-right' : 'kx-from-left');
+      }
+    }
+    return result;
+  };
+})();
+</script>
+
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d8505261ff95422ebc697a499779eea9"}'></script><!-- End Cloudflare Web Analytics -->
 </body>
 </html>
