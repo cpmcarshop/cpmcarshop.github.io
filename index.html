@@ -2959,7 +2959,7 @@ input[type="file"].cfi-hidden {
       <div class="form-group"><label>メーカー名</label><input type="text" id="m-name"></div>
       <div class="form-group"><label>説明・ブランドコンセプト</label><textarea id="m-desc" rows="3"></textarea></div>
       <div class="form-group"><label>CPM ID</label><input type="text" id="m-cpmid" placeholder="例: AB123456"></div>
-      <div class="form-group"><label>Twitter(X) ID (@なし)</label><input type="text" id="m-twitter"></div>
+      <div class="form-group"><label>Twitter(X) ID（x.com/@ の後ろの部分のみ）</label><input type="text" id="m-twitter" maxlength="15" oninput="sanitizeTwitterInput(this)"></div>
       <div class="form-group"><label>自由リンク(HP等)</label><input type="text" id="m-link"></div>
       <div class="form-group"><label>アイコン画像</label><input type="file" id="m-icon" accept="image/*" onchange="handleFileSelect(this)">
 </div>
@@ -3481,10 +3481,11 @@ onAuthStateChanged(auth, async (user) => {
     // ★ Twitter ID のチェック（モーダル表示のみ）
     // ★ userInfo が null の場合はモーダルを出さずスキップ（後で登録できるように）
     const twitterId = userInfo?.twitterId || '';
-    if (userInfo && !twitterId) {
+    if (userInfo && !isValidTwitterId(normalizeTwitterId(twitterId))) {
+      // ★ 未登録だけでなく、形式不正な既存値（他SNSのID・文章など）も再登録モーダルを出す
       showTwitterModal();
     } else if (twitterId) {
-      window.currentUser.twitterId = twitterId;
+      window.currentUser.twitterId = normalizeTwitterId(twitterId);
     }
 
     // ★★★ loadMypageData は呼ばない（マイページタブをクリックしたときに初めて呼ばれる） ★★★
@@ -3506,6 +3507,42 @@ onAuthStateChanged(auth, async (user) => {
 </script>
 
   <script>
+// ★ 関連リンク等の外部URL正規化：スキームなしは https:// を付与、http/https 以外・URLとして解釈できない文字列は空にする
+function normalizeExternalUrl(raw) {
+  if (!raw) return '';
+  let s = String(raw).trim();
+  if (!s) return '';
+  if (/^(javascript|data|vbscript):/i.test(s)) return '';
+  if (!/^https?:\/\//i.test(s)) {
+    if (/^\/\//.test(s)) s = 'https:' + s;
+    else if (/^[^\s/]+\.[^\s]+/.test(s)) s = 'https://' + s;
+    else return '';
+  }
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return u.href;
+  } catch (e) { return ''; }
+}
+
+// ★ Twitter(X) ID 正規化・検証：URL形式はID部分を抽出、先頭@は除去。形式は英数字と _ のみ1〜15文字
+function normalizeTwitterId(raw) {
+  if (!raw) return '';
+  let s = String(raw).trim();
+  if (!s) return '';
+  const m = s.match(/(?:x\.com|twitter\.com)\/@?([A-Za-z0-9_]{1,15})/i);
+  if (m) return m[1];
+  s = s.replace(/^[@＠]+/, '');
+  s = s.replace(/[\s　]/g, '');
+  return s;
+}
+function isValidTwitterId(id) { return /^[A-Za-z0-9_]{1,15}$/.test(id || ''); }
+function sanitizeTwitterInput(el) {
+  if (!el) return;
+  const v = el.value;
+  if (/(x\.com|twitter\.com)\//i.test(v)) { el.value = normalizeTwitterId(v); return; }
+  el.value = v.replace(/^[@＠]+/, '').replace(/[\s　]/g, '');
+}
 function esc(str) {
   if (str === null || str === undefined) return '';
   return String(str).replace(/[&<>"']/g, function(m) {
@@ -4358,14 +4395,13 @@ async function handleEmailAuth(type) {
  * アカウント管理モーダルから TwitterID を更新
  */
 async function updateTwitterId() {
-  const twitterId = document.getElementById('new-twitter-id').value.trim();
-  if (!twitterId) {
-    alert('Twitter ID を入力してください。');
+  const cleanId = normalizeTwitterId(document.getElementById('new-twitter-id').value);
+  if (!cleanId) {
+    alert('Twitter(X) ID を入力してください。');
     return;
   }
-  const cleanId = twitterId.replace(/^[@＠]+/, '');
-  if (!cleanId) {
-    alert('有効な ID を入力してください。');
+  if (!isValidTwitterId(cleanId)) {
+    alert('Twitter(X) IDとして無効です。\nここには Twitter(X) のIDだけを入力してください。他のSNSのIDや「やってない」などの文章は登録できません。\n（英数字と _ のみ・15文字以内）');
     return;
   }
   const user = window.currentUser;
@@ -4389,14 +4425,13 @@ async function updateTwitterId() {
   }
 }
 async function saveTwitterId() {
-  const twitterId = document.getElementById('twitter-input').value.trim();
-  if (!twitterId) {
-    alert('Twitter ID を入力してください。');
+  const cleanId = normalizeTwitterId(document.getElementById('twitter-input').value);
+  if (!cleanId) {
+    alert('Twitter(X) ID を入力してください。');
     return;
   }
-  const cleanId = twitterId.replace(/^[@＠]+/, '');
-  if (!cleanId) {
-    alert('有効な ID を入力してください。');
+  if (!isValidTwitterId(cleanId)) {
+    alert('Twitter(X) IDとして無効です。\nここには Twitter(X) のIDだけを入力してください。他のSNSのIDや「やってない」などの文章は登録できません。\n（英数字と _ のみ・15文字以内）');
     return;
   }
   const user = window.currentUser;
@@ -5068,6 +5103,7 @@ async function openCarDetail(carId, push = true) {
   carouselImages = [car.img1, car.img2, car.img3, car.img4].filter(Boolean);
   carouselIndex = 0;
 
+  const safeLink = normalizeExternalUrl(car.link);
    const body = document.getElementById('detail-modal-body');
   body.innerHTML = `
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
@@ -5106,7 +5142,7 @@ async function openCarDetail(carId, push = true) {
         <p style="white-space: pre-wrap;">${esc(car.description)}</p>
 
          <!-- ★★★ ここにリンク表示を追加 ★★★ -->
-  ${car.link ? `<p><a href="${esc(car.link)}" target="_blank" rel="noopener" style="color:var(--main-color); text-decoration:underline;">関連リンク</a></p>` : ''}
+  ${safeLink ? `<p><a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" style="color:var(--main-color); text-decoration:underline;">関連リンク</a></p>` : ''}
 
 
         <h4>1. グレード選択</h4>
@@ -6622,9 +6658,12 @@ function addOptionForm(data = {}) {
     }
 
    async function submitMaker() {
-  // ★ Twitter IDを正規化（先頭の@・＠を除去）
-  let twitterId = document.getElementById('m-twitter').value.trim();
-  twitterId = twitterId.replace(/^[@＠]+/, ''); // 先頭の@（半角・全角）を除去
+  // ★ Twitter IDを正規化（URL形式はID部分を抽出、先頭の@・＠を除去）＋形式チェック
+  const twitterId = normalizeTwitterId(document.getElementById('m-twitter').value);
+  if (twitterId && !isValidTwitterId(twitterId)) {
+    alert('Twitter(X) IDとして無効です。\nメーカーの連絡先には Twitter(X) のIDだけを入力してください。他のSNSのIDは入力しないでください。\n（英数字と _ のみ・15文字以内）');
+    return;
+  }
 
   const payload = {
     uid: window.currentUser.uid,
@@ -6647,6 +6686,8 @@ headerBase64: await getImageBase64(document.getElementById('m-header'))
     async function submitCar() {
       const maker = await callGasApi('getMakerByUid', { uid: window.currentUser.uid });
       if (!maker) return alert("先にメーカー登録を行ってください");
+      const rawLink = document.getElementById('c-link').value.trim();
+      if (rawLink && !normalizeExternalUrl(rawLink)) return alert('関連リンクのURLが無効です。https://〜 の形で入力してください。');
 
       const grades = [];
       for (let el of document.querySelectorAll('.grade-item')) {
@@ -6695,7 +6736,7 @@ options.push({
         priceRange: document.getElementById('c-price-range').value,
         contactType: document.getElementById('c-contact-type').value,
         contactDetail: document.getElementById('c-contact-detail').value,
-        link: document.getElementById('c-link').value,  // ★ 追加
+        link: normalizeExternalUrl(document.getElementById('c-link').value),  // ★ 関連リンクは正規化して送信
         img1Base64: await getImageBase64(document.getElementById('c-img1')),
 img2Base64: await getImageBase64(document.getElementById('c-img2')),
 img3Base64: await getImageBase64(document.getElementById('c-img3')),
@@ -7295,7 +7336,7 @@ window._bannedCheckInProgress = true;
 </div>
 <div class="form-group">
   <label>新しい Twitter ID</label>
-  <input type="text" id="new-twitter-id" placeholder="@ なしで入力">
+  <input type="text" id="new-twitter-id" placeholder="x.com/@ の後ろの部分のみ" maxlength="15" oninput="sanitizeTwitterInput(this)">
 </div>
 <button class="btn" onclick="updateTwitterId()" style="width:100%; margin-bottom:10px;">Twitter ID を更新</button>
 
@@ -7329,17 +7370,22 @@ window._bannedCheckInProgress = true;
   <!-- ★★★ TwitterID 設定モーダル ★★★ -->
 <div id="twitter-modal" class="modal">
   <div class="modal-content" style="max-width: 400px; text-align: center;">
-    <h3>Twitter(X) ID を設定してください</h3>
-    <p style="color: #aaa; margin-bottom: 15px;">
-      注文時の連絡や表示に使用されます。<br>
-      ※ @ は含めず、ID のみを入力してください。<br>
-      Twitter以外のSNSのIDの入力はしないでください。
-    </p>
-    <div class="form-group">
-      <input type="text" id="twitter-input" placeholder="Twitter ID（例: your_id）" 
-             style="width:100%; padding:10px; background:#0f1428; color:#fff; border:1px solid #333; border-radius:4px;">
+    <h3>Twitter(X) ID を登録してください（必須）</h3>
+    <div style="background:rgba(233,69,96,0.12); border:1px solid #e94560; border-radius:6px; padding:12px; margin-bottom:15px; text-align:left; font-size:0.9rem; line-height:1.7;">
+      <strong style="color:#ff6b6b;">ここは Twitter(X) 専用です。</strong><br>
+      架空車街は <strong>Twitter(X) が必須</strong> のサービスで、注文時の連絡は Twitter の DM で行います。<br>
+      TikTok・Instagram など <strong>他のSNSのIDは入力しないでください。</strong><br>
+      「やってない」「なし」なども登録できません。
     </div>
-    <button class="btn" onclick="saveTwitterId()" style="width:100%;">保存</button>
+    <div class="form-group">
+      <div style="display:flex; align-items:stretch; border:1px solid #333; border-radius:4px; overflow:hidden; background:#0f1428;">
+        <span style="display:flex; align-items:center; padding:0 10px; background:#1f4068; color:#9fd8ef; font-weight:bold; white-space:nowrap; user-select:none;">x.com/@</span>
+        <input type="text" id="twitter-input" placeholder="your_id" maxlength="15" autocomplete="off" oninput="sanitizeTwitterInput(this)"
+               style="flex:1; min-width:0; padding:10px; background:transparent; border:none; color:#fff; outline:none;">
+      </div>
+      <p style="color:#888; font-size:0.8rem; margin-top:6px; text-align:left;">左の「x.com/@」に続く ID の部分だけを入力してください（英数字と _ のみ・15文字まで）。@ を入力しても自動で除かれます。</p>
+    </div>
+    <button class="btn" onclick="saveTwitterId()" style="width:100%;">登録する</button>
   </div>
 </div>
 
