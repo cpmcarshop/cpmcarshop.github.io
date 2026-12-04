@@ -462,7 +462,7 @@ async function loadDealBoardList() {
   [...userOrders, ...makerOrders].forEach(o => {
     if (seenIds.has(o.orderId)) return;
     seenIds.add(o.orderId);
-    if (o.status === '納車完了') return;
+    if (o.status === '納車完了' || o.status === 'キャンセル') return;
     allOrders.push(o);
   });
 
@@ -3222,6 +3222,32 @@ input[type="file"].cfi-hidden {
   </div>
 </div>
 
+  <!-- 注文キャンセル用モーダル -->
+<div id="cancel-order-modal" class="modal">
+  <div class="modal-content" style="max-width: 450px;">
+    <h3>注文をキャンセルしますか？</h3>
+    <p style="color:#aaa;">キャンセルすると購入者に通知が届き、元に戻すことはできません。</p>
+    <div class="form-group">
+      <label>キャンセル理由（必須）</label>
+      <select id="cancel-reason">
+        <option value="">選択してください</option>
+        <option value="連絡が取れないため">連絡が取れないため</option>
+        <option value="注文内容に不審な点があるため">注文内容に不審な点があるため（身に覚えのない注文・いたずら等）</option>
+        <option value="在庫・製作の都合により対応できないため">在庫・製作の都合により対応できないため</option>
+        <option value="製作スケジュールの都合により対応できないため">製作スケジュールの都合により対応できないため</option>
+        <option value="購入者と合意したため">購入者と合意したため</option>
+        <option value="その他">その他（下の詳細に記入）</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>詳細（任意／「その他」の場合は必須）</label>
+      <textarea id="cancel-reason-detail" rows="3" placeholder="購入者に通知される内容です"></textarea>
+    </div>
+    <button class="btn btn-danger" onclick="submitCancelOrder()" style="width:100%; margin-bottom:8px;">キャンセルを確定して購入者に通知する</button>
+    <button class="btn btn-secondary" onclick="closeModal('cancel-order-modal')" style="width:100%;">やめる</button>
+  </div>
+</div>
+
   <!-- Twitter DM 送信用モーダル -->
 <div id="twitter-dm-modal" class="modal">
   <div class="modal-content">
@@ -3597,6 +3623,10 @@ document.addEventListener('click', function (e) {
       e.stopPropagation();
       confirmDelivery(el.dataset.orderId);
       break;
+    case 'cancel-order':
+      e.stopPropagation();
+      openCancelOrderModal(el.dataset.orderId);
+      break;
     // 追加が必要なものはここに追記
   }
 });
@@ -3769,6 +3799,7 @@ async function showMyOrders() {
         グレード: ${esc(o.gradeName)} | カラー: ${esc(o.colorName)} | オプション: ${esc(optionsDisplay)}<br>
         合計金額: ${Number(o.totalPrice).toLocaleString()} CR<br>
         ステータス: <strong>${esc(o.status)}</strong><br>
+        ${o.status === 'キャンセル' && o.cancelReason ? `<span style="color:#ff6b6b;">キャンセル理由: ${esc(o.cancelReason)}</span><br>` : ''}
        注文日: ${esc(o.createdAt)}
       <br><button class="btn btn-secondary" style="margin-top:5px;"
               data-action="open-deal-board"
@@ -5581,6 +5612,8 @@ async function loadMypageData() {
       🚗 車種: ${esc(o.carName || '不明')} | グレード: ${esc(o.gradeName)} | カラー: ${esc(o.colorName)} | オプション: ${esc(optionsDisplay)}<br>
       合計金額: ${Number(o.totalPrice).toLocaleString()} CR | ステータス: <strong>${esc(o.status)}</strong>
       ${o.status === '注文済' ? `<br><button class="btn" style="margin-top:5px;" data-action="confirm-delivery" data-order-id="${esc(o.orderId)}">納車完了として処理する</button>` : ''}
+      ${o.status === '注文済' ? `<br><button class="btn btn-danger" style="margin-top:5px;" data-action="cancel-order" data-order-id="${esc(o.orderId)}">❌ 注文をキャンセル</button>` : ''}
+      ${o.status === 'キャンセル' && o.cancelReason ? `<br><span style="color:#ff6b6b;">キャンセル理由: ${esc(o.cancelReason)}</span>` : ''}
       ${o.status === '納車完了' ? `<br><button class="btn btn-danger" style="margin-top:5px;" data-action="delete-order" data-order-id="${esc(o.orderId)}">🗑 削除</button>` : ''}
 <br><button class="btn btn-secondary" style="margin-top:5px;" data-action="open-deal-board" data-order-id="${esc(o.orderId)}">📋 取引ボード${o.status === '納車完了' ? '（完了）' : ''}</button>
 
@@ -6525,6 +6558,27 @@ async function saveEditCoupon() {
     alert(res.message);
     closeModal('edit-coupon-modal');
     loadMyCoupons();
+  }
+}
+
+let cancelTargetOrderId = null;
+function openCancelOrderModal(orderId) {
+  cancelTargetOrderId = orderId;
+  document.getElementById('cancel-reason').value = '';
+  document.getElementById('cancel-reason-detail').value = '';
+  document.getElementById('cancel-order-modal').style.display = 'flex';
+}
+async function submitCancelOrder() {
+  const reason = document.getElementById('cancel-reason').value;
+  const detail = document.getElementById('cancel-reason-detail').value.trim();
+  if (!reason) return alert('キャンセル理由を選択してください。');
+  if (reason === 'その他' && !detail) return alert('「その他」の場合は詳細を入力してください。');
+  if (!confirm('この注文をキャンセルします。購入者に通知され、元に戻すことはできません。よろしいですか？')) return;
+  const res = await callGasApi('cancelOrder', { orderId: cancelTargetOrderId, reason: reason, reasonDetail: detail });
+  if (res) {
+    alert(res.message);
+    closeModal('cancel-order-modal');
+    loadMypageData();
   }
 }
 
