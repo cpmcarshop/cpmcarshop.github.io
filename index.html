@@ -7605,6 +7605,16 @@ window._bannedCheckInProgress = true;
 <style id="kakusha-anim-layer">
 :root { --kx-ease: cubic-bezier(0.32, 0.72, 0.24, 1); }
 
+/* --- ページ全体の横スクロール防止＋縦スクロールバー幅の常時予約 ---
+   タブの中身のスライド（translateX ±34px）でページが横にはみ出し、
+   切り替えのたびに全体の横スクロールが出ていた。はみ出しは切り捨てる。
+   またランキングは全件を一気に描画するため、描画前（短いページ・
+   スクロールバーなし）→描画後（一気に縦長・スクロールバー出現）で
+   ビューポート幅が変わり、コンテナや固定表示のヘッダー/下部バーが
+   ずれ・再描画されていた。スクロールバーの幅を常時予約して防ぐ。 */
+html { scrollbar-gutter: stable; }
+html, body { overflow-x: clip; }
+
 /* --- タブ切り替え：方向つきスライド＋フェード（タブの中身だけに適用） --- */
 .tab-content.active { animation: kxTabFade 0.38s var(--kx-ease) both; }
 .tab-content.active.kx-from-right { animation-name: kxTabFromRight; animation-duration: 0.42s; }
@@ -7747,10 +7757,22 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
       wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
       wrap.classList.add(wasHidden ? 'kx-pin-hide' : 'kx-pin-show');
       clearTimeout(window._kxPinTimer);
-      window._kxPinTimer = setTimeout(function () {
-        wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
-        if (wasHidden) wrap.classList.add('hidden'); else wrap.classList.remove('hidden');
-      }, 700);
+      if (window._kxPinPoll) { clearInterval(window._kxPinPoll); window._kxPinPoll = null; }
+      var pinStart = Date.now();
+      window._kxPinPoll = setInterval(function () {
+        var elapsed = Date.now() - pinStart;
+        var loadingEl = document.getElementById('global-loading');
+        var pillEl = document.getElementById('kx-loading-pill');
+        var busy = (pillEl && pillEl.classList.contains('on')) || (loadingEl && loadingEl.style.display === 'flex');
+        // 最低700msは固定し、その後も読み込みが終わるまで固定を続ける。
+        // ランキングは全件取得で描画が700msより後に来るため、固定が先に切れると
+        // 描画時の高さ変化（スクロール丸め込み）でヘッダーがアニメーションしてしまっていた。
+        if ((elapsed >= 700 && !busy) || elapsed >= 8000) {
+          clearInterval(window._kxPinPoll); window._kxPinPoll = null;
+          wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
+          if (wasHidden) wrap.classList.add('hidden'); else wrap.classList.remove('hidden');
+        }
+      }, 120);
     }
     var activeEl = document.querySelector('.tab-content.active');
     var fromIdx = activeEl ? order.indexOf(activeEl.id) : -1;
