@@ -2838,7 +2838,7 @@ input[type="file"].cfi-hidden {
       <button class="btn btn-secondary" onclick="toggleSupportMenu(event)"> ⋮ </button>
             <div id="support-menu" class="dropdown-menu">
         <button onclick="openContact(); closeSupportMenu();">お問い合わせ</button>
-        <button onclick="window.open('https://cpmcarshop.github.io/bbs.html', '_blank'); closeSupportMenu();">掲示板(サービス終了)</button>
+        <button onclick="openAnnouncementList(); closeSupportMenu();">お知らせ一覧</button>
         <button onclick="openDesignSettings();">デザイン設定</button>
       </div>
     </div>
@@ -7529,6 +7529,87 @@ window._bannedCheckInProgress = true;
     </div>
   </div>
 </div>
+
+<!-- ===== お知らせ一覧モーダル ===== -->
+<div id="announcement-list-modal" class="modal">
+  <div class="modal-content" style="max-width: 560px;">
+    <h3>📢 お知らせ一覧</h3>
+    <div id="announcement-list" style="margin: 15px 0; max-height: 60vh; overflow-y: auto;"></div>
+    <div style="text-align: right;">
+      <button class="btn btn-secondary" onclick="closeModal('announcement-list-modal')">閉じる</button>
+    </div>
+  </div>
+</div>
+<script>
+// お知らせ一覧：過去に配信された「全体」と「自分宛て」のお知らせを新しい順に表示する
+var announcementListCache = [];
+function annListDate(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  var p = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function annListContentHtml(content) {
+  // 既存のお知らせ表示と同じ手順（エスケープ→URLリンク化）
+  return esc(content || '').replace(/(https?:\/\/[^\s<>"']+)/g, function (url) {
+    return '<a href="' + url + '" target="_blank" rel="noopener noreferrer" style="color:var(--main-color);text-decoration:underline;">' + url + '</a>';
+  });
+}
+async function openAnnouncementList() {
+  var modal = document.getElementById('announcement-list-modal');
+  var listEl = document.getElementById('announcement-list');
+  modal.style.display = 'flex';
+  if (!window.currentUser) {
+    listEl.innerHTML = '<p style="color:#aaa;">お知らせ一覧を見るにはログインが必要です。</p>';
+    return;
+  }
+  listEl.innerHTML = '<p style="color:#aaa;">読み込み中...</p>';
+  var anns = await callGasApi('getAnnouncementHistory', {}, false);
+  if (!anns) {
+    listEl.innerHTML = '<p style="color:#e94560;">読み込みに失敗しました。時間をおいて再度お試しください。</p>';
+    return;
+  }
+  announcementListCache = anns;
+  if (!anns.length) {
+    listEl.innerHTML = '<p style="color:#aaa;">お知らせはまだありません。</p>';
+    return;
+  }
+  listEl.innerHTML = anns.map(function (ann, i) {
+    var tag = ann.targetType === 'user'
+      ? '<span style="background:#e94560; color:#fff; font-size:0.7rem; padding:2px 8px; border-radius:10px; font-weight:bold;">あなた宛て</span>'
+      : '<span style="background:#0f3460; color:#fff; font-size:0.7rem; padding:2px 8px; border-radius:10px;">全体</span>';
+    var unread = ann.isRead ? '' : '<span class="ann-unread-badge" style="background:#e94560; color:#fff; font-size:0.7rem; padding:2px 8px; border-radius:10px; font-weight:bold;">未読</span>';
+    return '<div style="border-bottom:1px solid #2a2a4a; padding:10px 4px;">'
+      + '<div onclick="toggleAnnouncementItem(' + i + ')" style="cursor:pointer; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">'
+      + (ann.isRead ? '' : '<span class="ann-unread-dot" style="width:8px; height:8px; border-radius:50%; background:#e94560; flex:0 0 auto;"></span>')
+      + tag + unread
+      + '<span style="font-weight:' + (ann.isRead ? 'normal' : 'bold') + '; flex:1 1 140px;">' + esc(ann.title || '') + '</span>'
+      + '<span style="color:#888; font-size:0.78rem;">' + annListDate(ann.createdAt) + '</span>'
+      + '</div>'
+      + '<div id="ann-list-body-' + i + '" style="display:none; white-space:pre-wrap; margin-top:8px; background:#0a0c1b; padding:12px; border-radius:4px; font-size:0.9rem;">' + annListContentHtml(ann.content) + '</div>'
+      + '</div>';
+  }).join('');
+}
+function toggleAnnouncementItem(i) {
+  var ann = announcementListCache[i];
+  if (!ann) return;
+  var body = document.getElementById('ann-list-body-' + i);
+  if (!body) return;
+  var willOpen = body.style.display === 'none';
+  body.style.display = willOpen ? 'block' : 'none';
+  // 未読を開いたら既読にする（一覧側の見た目もその場で更新）
+  if (willOpen && !ann.isRead && window.currentUser) {
+    ann.isRead = true;
+    var row = body.parentElement;
+    if (row) {
+      var dot = row.querySelector('.ann-unread-dot'); if (dot) dot.remove();
+      var badge = row.querySelector('.ann-unread-badge'); if (badge) badge.remove();
+    }
+    callGasApi('markAnnouncementRead', { uid: window.currentUser.uid, announcementId: ann.announcementId }, false)
+      .catch(function (e) { console.error('お知らせ既読エラー:', e); });
+  }
+}
+</script>
 
     <!-- ===== 画像編集モーダル（トリミング・回転） ===== -->
   <div id="image-editor-modal" class="modal">
