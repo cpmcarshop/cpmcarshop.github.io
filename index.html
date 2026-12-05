@@ -7743,7 +7743,34 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
   var order = ['home', 'search', 'makers', 'ranking', 'mypage'];
   var prev = window.switchTab;
   if (typeof prev !== 'function') return;
+
+  // --- スクロール位置はタブごとに保持する（全タブ共通の連動をやめる） ---
+  // 切り替え時に元のタブの位置を保存し、切り替え先タブの位置を復元する。
+  // 開いているタブをもう一度押したら、そのタブの最上部へ移動する。
+  // タブボタンは PC/ハンバーガー/下部バーすべて同じ switchTab を通るため、
+  // ここに入れれば3種とも同じ動作になる。
+  var kxScrollPos = {};
+  var kxRestoreTimer = null;
+  function kxCancelRestore() { if (kxRestoreTimer) { clearInterval(kxRestoreTimer); kxRestoreTimer = null; } }
+  // ユーザーが自分でスクロールし始めたら復元は中断する
+  document.addEventListener('wheel', kxCancelRestore, { passive: true });
+  document.addEventListener('touchmove', kxCancelRestore, { passive: true });
+  document.addEventListener('pointerdown', kxCancelRestore, true);
+
   window.switchTab = function (tabId, push) {
+    var activeEl0 = document.querySelector('.tab-content.active');
+    var currentId = activeEl0 ? activeEl0.id : null;
+    if (currentId && tabId === currentId) {
+      // 開いているタブをもう一度押した → そのタブの最上部へ（再読み込み・履歴追加はしない）
+      kxCancelRestore();
+      kxScrollPos[tabId] = 0;
+      var menuEl = document.getElementById('tabMenu');
+      if (menuEl && window.innerWidth <= 768) menuEl.classList.remove('open');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (currentId) kxScrollPos[currentId] = window.scrollY;
+    kxCancelRestore();
     // ★ タブ切り替え中はヘッダー（ログインボタン等）の表示状態を固定する。
     //   中身の高さ変化でスクロール位置が丸め込まれると、本体のスクロール連動が
     //   反応してヘッダーがスライドしてしまうため、切り替え前後しばらくは
@@ -7785,6 +7812,23 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
         void el.offsetWidth;
         el.classList.add(toIdx > fromIdx ? 'kx-from-right' : 'kx-from-left');
       }
+    }
+    // 切り替え先タブで保存しておいたスクロール位置を復元する。
+    // 中身は非同期で描画されて高さが後から伸びるため、読み込みが終わるまで
+    // 繰り返し合わせる（ユーザーが自分でスクロールしたら上のリスナーで中断）。
+    var targetY = kxScrollPos[tabId] || 0;
+    window.scrollTo(0, targetY);
+    if (targetY > 0) {
+      var restoreStart = Date.now();
+      kxRestoreTimer = setInterval(function () {
+        var cur = document.querySelector('.tab-content.active');
+        if (!cur || cur.id !== tabId) { kxCancelRestore(); return; }
+        window.scrollTo(0, targetY);
+        var loadingEl3 = document.getElementById('global-loading');
+        var pillEl3 = document.getElementById('kx-loading-pill');
+        var busy3 = (pillEl3 && pillEl3.classList.contains('on')) || (loadingEl3 && loadingEl3.style.display === 'flex');
+        if ((Math.abs(window.scrollY - targetY) <= 1 && !busy3) || Date.now() - restoreStart >= 8000) kxCancelRestore();
+      }, 120);
     }
     if (window._kxTabGo) window._kxTabGo();
     return result;
