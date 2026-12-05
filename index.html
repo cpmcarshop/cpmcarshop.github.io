@@ -7618,17 +7618,11 @@ window._bannedCheckInProgress = true;
 .modal[style*="display:flex"] .modal-content { animation: kxModalIn 0.34s var(--kx-ease) both; }
 @keyframes kxModalIn { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
-/* --- ハンバーガーメニュー（スマホ）：項目が順にふわっと --- */
-@media (max-width: 768px) {
-  .tab-menu { transition: max-height 0.45s var(--kx-ease); }
-  .tab-menu .tab-button { opacity: 0; transform: translateY(-8px); pointer-events: none; transition: opacity 0.25s ease, transform 0.35s var(--kx-ease), color 0.25s ease, background-color 0.25s ease; }
-  .tab-menu.open .tab-button { opacity: 1; transform: translateY(0); pointer-events: auto; }
-  .tab-menu.open .tab-button:nth-of-type(2) { transition-delay: 0.05s; }
-  .tab-menu.open .tab-button:nth-of-type(3) { transition-delay: 0.10s; }
-  .tab-menu.open .tab-button:nth-of-type(4) { transition-delay: 0.15s; }
-  .tab-menu.open .tab-button:nth-of-type(5) { transition-delay: 0.20s; }
-  .tab-menu.open .tab-button:nth-of-type(6) { transition-delay: 0.25s; }
-}
+/* --- ハンバーガーメニュー（スマホ） ---
+   以前あった「項目が順にふわっと出る」演出は撤去した。メニューを閉じる操作
+   （＝タブをタップするたび）に全ボタンのフェード/スライドが連動してしまい、
+   タブ切り替えのたびにタブ以外が動いて見えたため。開閉は本体標準の
+   max-height アニメーションのみを使う。 */
 
 /* --- ローディング：中央の軽い表示（操作可）→ 500ms超で全画面（0.3秒フェード） --- */
 #global-loading { opacity: 0; transition: opacity 0.3s ease; }
@@ -7694,6 +7688,7 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
     flex-wrap: nowrap; justify-content: space-around; align-items: stretch;
     border-bottom: none; border-top: 1px solid rgba(128, 128, 128, 0.25);
     z-index: 900; padding-bottom: env(safe-area-inset-bottom, 0px);
+    touch-action: pan-y; /* 横ドラッグはブラウザのスクロールに奪われず、帯のドラッグ切り替えへ渡す */
     box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25);
   }
   html[data-nav="bottombar"] .tab-menu .hamburger { display: none !important; }
@@ -7709,6 +7704,20 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
   html[data-nav="bottombar"] body { padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
 }
 
+/* --- スマホ：タブ切り替えでタブ以外を動かさないための2点 ---
+   ① 中身のスライド/フェードをスマホでは無効化する。中身（画面全体）が
+      transform で動くと、その上に固定表示されているヘッダー（ログインボタン等）と
+      下部バーが毎フレーム再描画され、チラついて見えるため。スマホは即切り替えにする
+      （PCでは従来どおりスライドする）。
+   ② 切り替え中はヘッダーの表示状態を固定する（JS側で付け外し）。
+      中身の高さが変わってスクロール位置が丸め込まれると、本体のスクロール連動で
+      ヘッダー（ログインボタン含む）がスライドしてしまうのを防ぐ。 */
+@media (max-width: 768px) {
+  .tab-content.active, .tab-content.active.kx-from-right, .tab-content.active.kx-from-left { animation: none !important; }
+}
+#header-wrapper.kx-pin-show { transform: none !important; transition: none !important; }
+#header-wrapper.kx-pin-hide { transform: translateY(-100%) !important; transition: none !important; }
+
 /* --- モーション軽減設定では無効化 --- */
 @media (prefers-reduced-motion: reduce) {
   .tab-content.active, .tab-content.active.kx-from-right, .tab-content.active.kx-from-left,
@@ -7722,6 +7731,24 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
   var prev = window.switchTab;
   if (typeof prev !== 'function') return;
   window.switchTab = function (tabId, push) {
+    // ★ タブ切り替え中はヘッダー（ログインボタン等）の表示状態を固定する。
+    //   中身の高さ変化でスクロール位置が丸め込まれると、本体のスクロール連動が
+    //   反応してヘッダーがスライドしてしまうため、切り替え前後しばらくは
+    //   切り替え直前の表示状態を強制し、終わったらその状態へ戻す。
+    var wrap = document.getElementById('header-wrapper');
+    var wasHidden = null;
+    if (wrap) {
+      if (wrap.classList.contains('kx-pin-hide')) wasHidden = true;
+      else if (wrap.classList.contains('kx-pin-show')) wasHidden = false;
+      else wasHidden = wrap.classList.contains('hidden');
+      wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
+      wrap.classList.add(wasHidden ? 'kx-pin-hide' : 'kx-pin-show');
+      clearTimeout(window._kxPinTimer);
+      window._kxPinTimer = setTimeout(function () {
+        wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
+        if (wasHidden) wrap.classList.add('hidden'); else wrap.classList.remove('hidden');
+      }, 700);
+    }
     var activeEl = document.querySelector('.tab-content.active');
     var fromIdx = activeEl ? order.indexOf(activeEl.id) : -1;
     var toIdx = order.indexOf(tabId);
@@ -8010,6 +8037,63 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
 })();
 </script>
 
+<script>
+// スマホ：中身を左右にスワイプしてタブを切り替える（タップ以外の切り替え手段）
+// ・縦スクロールと競合しないよう、横方向がはっきり勝った大きなスワイプだけに反応する
+// ・モーダル表示中、タブバー/ヘッダー上、入力欄の上、横スクロールできる要素の上では反応しない
+(function () {
+  var tracking = false, startX = 0, startY = 0;
+  function modalOpen() {
+    var ms = document.querySelectorAll('.modal');
+    for (var i = 0; i < ms.length; i++) { if (ms[i].getClientRects().length > 0) return true; }
+    return false;
+  }
+  function tabOrder() {
+    return ['home', 'search', 'makers', 'ranking', 'mypage'].filter(function (id) {
+      var btn = id === 'mypage' ? document.getElementById('mypage-tab') : document.getElementById('tab-btn-' + id);
+      return btn && btn.getClientRects().length > 0;
+    });
+  }
+  function inHorizontalScroller(el) {
+    var n = el;
+    while (n && n !== document.body) {
+      var cs = getComputedStyle(n);
+      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 4) return true;
+      n = n.parentElement;
+    }
+    return false;
+  }
+  document.addEventListener('pointerdown', function (e) {
+    tracking = false;
+    if (!e.isPrimary || e.pointerType !== 'touch') return;
+    if (window.innerWidth > 768) return;
+    if (modalOpen()) return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.tab-menu') || t.closest('#header-wrapper') || t.closest('.modal')) return;
+    if (t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (inHorizontalScroller(t)) return;
+    tracking = true; startX = e.clientX; startY = e.clientY;
+  }, true);
+  document.addEventListener('pointerup', function (e) {
+    if (!tracking) return;
+    tracking = false;
+    if (!e.isPrimary || e.pointerType !== 'touch') return;
+    var dx = e.clientX - startX, dy = e.clientY - startY;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    if (modalOpen()) return;
+    var activeEl = document.querySelector('.tab-content.active');
+    if (!activeEl) return;
+    var order = tabOrder();
+    var idx = order.indexOf(activeEl.id);
+    if (idx < 0) return;
+    var next = dx < 0 ? idx + 1 : idx - 1; // 左スワイプ＝次のタブ、右スワイプ＝前のタブ
+    if (next < 0 || next >= order.length) return;
+    window.switchTab(order[next]);
+  }, true);
+  document.addEventListener('pointercancel', function () { tracking = false; }, true);
+})();
+</script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d8505261ff95422ebc697a499779eea9"}'></script><!-- End Cloudflare Web Analytics -->
 </body>
 </html>
