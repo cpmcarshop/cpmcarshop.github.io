@@ -4085,8 +4085,13 @@ async function callGasApi(action, payload = {}, showLoadingFlag = true, forceRef
           return null;
         }
         if (e.name === 'AbortError') {
-          // 自分のタイムアウトによる中断 → 通常の失敗としてリトライ判定へ
-          e = new Error('通信がタイムアウトしました（15秒）');
+          // ★ タイムアウトした通信はリトライしない。
+          //   応答が無い状態で最初からやり直すと、サーバーに同じ重い処理を最大4回
+          //   繰り返させるうえ、待ち時間も 15秒→約70秒 まで伸びてしまう。
+          //   即座に失敗として返し、画面のローディングを終わらせる。
+          console.error('APIタイムアウト (' + action + '): 15秒応答なし');
+          window._lastApiError = 'サーバーからの応答がありませんでした（15秒）';
+          return null;
         }
 
         if (attempt < MAX_RETRY) {
