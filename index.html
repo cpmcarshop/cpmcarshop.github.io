@@ -3669,7 +3669,7 @@ let currentSelectedMakerId = null;
     // ローディング状態管理カウンター
     let activeApiRequests = 0;
     
-let _kxLoadingTimer = null;
+let _kxT500 = null;
 let _kxOverlayTimer = null;
 function _kxShowFullLoading() {
   const el = document.getElementById('global-loading');
@@ -3685,14 +3685,20 @@ function _kxHideFullLoading() {
   if (_kxOverlayTimer) clearTimeout(_kxOverlayTimer);
   _kxOverlayTimer = setTimeout(() => { if (!el.classList.contains('kx-on')) el.style.display = 'none'; }, 320);
 }
+function _kxForceStopLoading() {
+  activeApiRequests = 0;
+  if (_kxT500) { clearTimeout(_kxT500); _kxT500 = null; }
+  const pill = document.getElementById('kx-loading-pill');
+  if (pill) pill.classList.remove('on');
+  _kxHideFullLoading();
+}
 function showLoading(text = "データを処理中...", subText = "") {
   activeApiRequests++;
-  // ★ まず中央の軽い表示（操作はブロックしない）
   const pill = document.getElementById('kx-loading-pill');
   if (pill) pill.classList.add('on');
   if (activeApiRequests === 1) {
     // ★ 500ms以上かかったら全画面ローディングへ切り替え（0.3秒フェード）
-    _kxLoadingTimer = setTimeout(() => {
+    _kxT500 = setTimeout(() => {
       if (activeApiRequests > 0) {
         const p2 = document.getElementById('kx-loading-pill');
         if (p2) p2.classList.remove('on');
@@ -3702,14 +3708,8 @@ function showLoading(text = "データを処理中...", subText = "") {
   }
 }
 function hideLoading() {
-  activeApiRequests--;
-  if (activeApiRequests <= 0) {
-    activeApiRequests = 0;
-    if (_kxLoadingTimer) { clearTimeout(_kxLoadingTimer); _kxLoadingTimer = null; }
-    const pill = document.getElementById('kx-loading-pill');
-    if (pill) pill.classList.remove('on');
-    _kxHideFullLoading();
-  }
+  if (activeApiRequests > 0) activeApiRequests--;
+  if (activeApiRequests <= 0) _kxForceStopLoading();
 }
     // ============================================================
 // ★★★ GAS通信速度（ping）計測 ★★★
@@ -3988,7 +3988,11 @@ async function callGasApi(action, payload = {}, showLoadingFlag = true, forceRef
   let headers = { 'Content-Type': 'text/plain' };
   if (window.currentUser) {
     try {
-      const token = await window.currentUser.getIdToken();
+      // ★ トークン取得が返らない場合に備え、8秒で打ち切る
+      const token = await Promise.race([
+        window.currentUser.getIdToken(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('token timeout')), 8000))
+      ]);
       headers['Authorization'] = 'Bearer ' + token;
     } catch (e) {
       console.warn('認証トークン取得失敗:', e);
@@ -4001,12 +4005,18 @@ async function callGasApi(action, payload = {}, showLoadingFlag = true, forceRef
 
   try {
     for (let attempt = 0; attempt <= MAX_RETRY; attempt++) {
+      // ★ 根本対策：1回の通信は15秒で必ず打ち切る。
+      //   応答が返らない通信を無期限に待つと、finally の hideLoading が
+      //   永遠に実行されず、ローディングが終わらなくなるため。
+      const attemptController = new AbortController();
+      let attemptTimedOut = false;
+      const attemptTimer = setTimeout(() => { attemptTimedOut = true; attemptController.abort(); }, 15000);
       try {
         const res = await fetch(GAS_URL, {
           method: 'POST',
           headers: headers, // ★修正: 取得したヘッダーを使用
           body: JSON.stringify({ action, payload }),
-          signal
+          signal: attemptController.signal
         });
 
         if (!res.ok) {
@@ -4070,9 +4080,13 @@ async function callGasApi(action, payload = {}, showLoadingFlag = true, forceRef
         return result.data;
 
       } catch (e) {
-        if (e.name === 'AbortError') {
+        if (e.name === 'AbortError' && !attemptTimedOut) {
           console.log('リクエストキャンセル: ' + action);
           return null;
+        }
+        if (e.name === 'AbortError') {
+          // 自分のタイムアウトによる中断 → 通常の失敗としてリトライ判定へ
+          e = new Error('通信がタイムアウトしました（15秒）');
         }
 
         if (attempt < MAX_RETRY) {
@@ -4085,6 +4099,8 @@ async function callGasApi(action, payload = {}, showLoadingFlag = true, forceRef
         console.error('APIエラー (' + action + '):', e.message);
         window._lastApiError = e.message;
         return null;
+      } finally {
+        clearTimeout(attemptTimer);
       }
     }
     return null;
@@ -7580,12 +7596,11 @@ window._bannedCheckInProgress = true;
 </div>
 
 <div id="kx-loading-pill"><div class="kx-spinner"></div><span>読み込み中...</span></div>
-<!-- ===== 架空車街 アニメーション層（Apple風スムーズ化・追加CSS/JS） ===== -->
+<!-- ===== 架空車街 アニメーション層 v2（軽量化・作り直し） ===== -->
 <style id="kakusha-anim-layer">
 :root { --kx-ease: cubic-bezier(0.32, 0.72, 0.24, 1); }
-html { scroll-behavior: smooth; }
 
-/* --- タブ切り替え：方向つきスライド＋フェード --- */
+/* --- タブ切り替え：方向つきスライド＋フェード（タブの中身だけに適用） --- */
 .tab-content.active { animation: kxTabFade 0.38s var(--kx-ease) both; }
 .tab-content.active.kx-from-right { animation-name: kxTabFromRight; animation-duration: 0.42s; }
 .tab-content.active.kx-from-left { animation-name: kxTabFromLeft; animation-duration: 0.42s; }
@@ -7593,41 +7608,12 @@ html { scroll-behavior: smooth; }
 @keyframes kxTabFromRight { from { opacity: 0; transform: translateX(34px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes kxTabFromLeft { from { opacity: 0; transform: translateX(-34px); } to { opacity: 1; transform: translateX(0); } }
 
-/* --- モーダル：中身がふわっと浮き上がる（既存の背景フェードと併用） --- */
+/* --- モーダル：中身がふわっと浮き上がる --- */
 .modal[style*="display: flex"] .modal-content,
 .modal[style*="display:flex"] .modal-content { animation: kxModalIn 0.34s var(--kx-ease) both; }
 @keyframes kxModalIn { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
-/* --- カード：出現時に軽くずらしてフェードイン＋ホバーを滑らかに --- */
-.card-grid > .card { animation: kxCardIn 0.5s var(--kx-ease) backwards; transition: transform 0.35s var(--kx-ease), border-color 0.3s ease, box-shadow 0.35s ease; }
-.card-grid > .card:nth-child(2) { animation-delay: 0.04s; }
-.card-grid > .card:nth-child(3) { animation-delay: 0.08s; }
-.card-grid > .card:nth-child(4) { animation-delay: 0.12s; }
-.card-grid > .card:nth-child(5) { animation-delay: 0.16s; }
-.card-grid > .card:nth-child(6) { animation-delay: 0.20s; }
-.card-grid > .card:nth-child(7) { animation-delay: 0.24s; }
-.card-grid > .card:nth-child(8) { animation-delay: 0.28s; }
-.card-grid > .card:nth-child(9) { animation-delay: 0.32s; }
-.card-grid > .card:nth-child(n+10) { animation-delay: 0.36s; }
-.card-grid > .card:hover { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35); }
-@keyframes kxCardIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-.card-img { animation: kxImgIn 0.5s ease both; }
-@keyframes kxImgIn { from { opacity: 0; } to { opacity: 1; } }
-
-/* --- ボタン：押し心地（押した瞬間にわずかに沈む） --- */
-.btn { transition: transform 0.16s var(--kx-ease), background-color 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease; }
-.btn:active { transform: scale(0.96); }
-.tab-button { transition: color 0.25s ease, background-color 0.25s ease, border-color 0.25s ease, transform 0.16s var(--kx-ease); }
-.tab-button:active { transform: scale(0.97); }
-
-/* --- フォーム要素：フォーカスの変化を柔らかく --- */
-input, select, textarea { transition: border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease; }
-
-/* --- お知らせボックスの出現 --- */
-.notif-box { animation: kxFadeUp 0.4s var(--kx-ease) backwards; }
-@keyframes kxFadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-
-/* --- ハンバーガーメニュー（スマホ）：開閉を滑らかに＋項目が順にふわっと --- */
+/* --- ハンバーガーメニュー（スマホ）：項目が順にふわっと --- */
 @media (max-width: 768px) {
   .tab-menu { transition: max-height 0.45s var(--kx-ease); }
   .tab-menu .tab-button { opacity: 0; transform: translateY(-8px); pointer-events: none; transition: opacity 0.25s ease, transform 0.35s var(--kx-ease), color 0.25s ease, background-color 0.25s ease; }
@@ -7647,28 +7633,55 @@ input, select, textarea { transition: border-color 0.25s ease, box-shadow 0.25s 
 .kx-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: var(--main-color, #00d2ff); animation: kxSpin 0.7s linear infinite; flex: 0 0 auto; }
 @keyframes kxSpin { to { transform: rotate(360deg); } }
 
-/* --- Liquid Glass（Cupertino / data-os="ios"）テーマ限定：ボタンの軽い発光 --- */
+/* --- Liquid Glass（Cupertino / data-os="ios"）限定：ボタンの発光とプルの下地 --- */
 html[data-os="ios"] .btn { transition: transform 0.18s var(--kx-ease), background-color 0.25s ease, box-shadow 0.25s ease, filter 0.25s ease, opacity 0.25s ease; }
 html[data-os="ios"] .btn:active { box-shadow: 0 0 16px rgba(0, 210, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.25); filter: brightness(1.13); }
 html[data-os="ios"] .btn.kx-pulling { transition: none !important; }
 html[data-os="ios"] .btn.kx-release { transition: transform 0.3s cubic-bezier(0.25, 1.6, 0.35, 1), background-color 0.25s ease, box-shadow 0.25s ease, filter 0.25s ease !important; }
 
-/* --- タブバー：選択範囲だけが「今までの選択中スタイル」になるクリップ方式（iOS風） --- */
-/* 実ボタンの選択中スタイルは無効化し、選択範囲内のクローンだけが色づく */
-.tab-menu.kx-clip-on .tab-button.active { background: transparent !important; box-shadow: none !important; border-bottom-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; color: #aaa !important; }
-html[data-os="android"] .tab-menu.kx-clip-on .tab-button.active { color: #BFC8CB !important; }
-html[data-os="default"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: #607585 !important; }
-html[data-os="windows"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: rgba(0, 0, 0, 0.6) !important; }
-html[data-os="android"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: #3f484b !important; }
-html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active { color: #8e8e93 !important; }
-#kx-tab-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
-#kx-tab-window { position: absolute; top: 0; bottom: 0; overflow: hidden; transition: left 0.45s cubic-bezier(0.32, 0.72, 0.24, 1), width 0.45s cubic-bezier(0.32, 0.72, 0.24, 1), opacity 0.25s ease; }
-#kx-tab-window.kx-dragging { transition: none; }
-#kx-tab-clones { position: absolute; top: 0; bottom: 0; }
-#kx-tab-clones .kx-clone { position: absolute; margin: 0 !important; pointer-events: none; }
-@media (max-width: 768px) { #kx-tab-clip { display: none; } }
+/* --- タブバー：選択中スタイルそのものの帯を滑らせる方式 ---
+   独自の色付けはしない。帯は各テーマの「選択中」スタイル（背景・下線・角丸）を
+   そのままコピーしたもので、文字の下を滑る。文字は実ボタンが描き、帯の中心に
+   あるボタンの文字色だけを選択中と同色にする。 */
+:root { --kx-accent: #00d2ff; }
+html[data-os="windows"] { --kx-accent: #60cdff; }
+html[data-os="android"] { --kx-accent: #4fd8ff; }
+html[data-os="ios"] { --kx-accent: #4da6ff; }
+html[data-os="default"][data-mode="light"] { --kx-accent: #0091c2; }
+html[data-os="windows"][data-mode="light"] { --kx-accent: #005fb8; }
+html[data-os="android"][data-mode="light"] { --kx-accent: #00707e; }
+html[data-os="ios"][data-mode="light"] { --kx-accent: #007aff; }
+.tab-menu.kx-lens-on .tab-button, .tab-menu.kx-settling .tab-button { transition: none !important; }
+@media (max-width: 768px) {
+  /* 本体のモバイル用ルール（ボタン一律の背景・下線）が、デフォルトテーマの選択中スタイルを
+     同じ詳細度で後勝ち上書きしてしまうため、選択中の見た目（光る背景＋水色の下線）を守る */
+  .tab-menu .tab-button.active { background: rgba(0,210,255,0.05); border-bottom: 3px solid var(--main-color); }
+}
+.tab-menu.kx-lens-on .tab-button { background: transparent !important; }
+.tab-menu.kx-lens-on .tab-button.active { background: transparent !important; box-shadow: none !important; border-bottom-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; color: #aaa !important; }
+html[data-os="android"] .tab-menu.kx-lens-on .tab-button.active { color: #BFC8CB !important; }
+html[data-os="default"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.active { color: #607585 !important; }
+html[data-os="windows"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.active { color: rgba(0, 0, 0, 0.6) !important; }
+html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.active { color: #3f484b !important; }
+html[data-os="ios"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.active { color: #8e8e93 !important; }
+.kx-lens-el { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; visibility: hidden; will-change: transform, width, height; }
+.tab-menu .tab-button { position: relative; z-index: 1; }
+/* スライドする帯：各テーマの「選択中」スタイルをそのままコピーしたもの（独自の色は使わない） */
+#kx-lens-frame { box-sizing: border-box; background: rgba(0,210,255,0.05); border-bottom: 3px solid var(--main-color); }
+html[data-os="windows"] #kx-lens-frame { background: rgba(96,205,255,0.08); border-bottom: 2px solid #60cdff; }
+html[data-os="android"] #kx-lens-frame { background: #4fd8ff; border-bottom: none; border-radius: 20px; }
+html[data-os="ios"] #kx-lens-frame { background: rgba(10,132,255,0.22); border-bottom: none; border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.15), 0 1px 4px rgba(10,132,255,0.15); }
+html[data-os="default"][data-mode="light"] #kx-lens-frame { background: rgba(0,145,194,0.08); border-bottom-color: #0091c2; }
+html[data-os="windows"][data-mode="light"] #kx-lens-frame { background: rgba(0,95,184,0.08); border-bottom-color: #005fb8; }
+html[data-os="android"][data-mode="light"] #kx-lens-frame { background: #97f0ff; }
+html[data-os="ios"][data-mode="light"] #kx-lens-frame { background: rgba(0,122,255,0.15); box-shadow: inset 0 1px 0 rgba(255,255,255,0.8), 0 1px 4px rgba(0,122,255,0.1); }
+/* スライド中、帯の中心にあるボタンの文字は、そのテーマの選択中と同色にする */
+.tab-menu.kx-lens-on .tab-button.kx-on { color: var(--kx-accent) !important; }
+html[data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-on { color: #003544 !important; }
+html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-on { color: #001f26 !important; }
+@media (max-width: 768px) { .kx-lens-el { display: none; } }
 
-/* --- モバイル：下部バー表示（設定で切替・data-nav="bottombar"） --- */
+/* --- モバイル：下部バー表示（data-nav="bottombar"） --- */
 @media (max-width: 768px) {
   html[data-nav="bottombar"] .tab-menu {
     position: fixed; left: 0; right: 0; bottom: 0; top: auto;
@@ -7685,21 +7698,20 @@ html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active {
     flex: 1 1 0; text-align: center; font-size: 0.78rem; padding: 12px 4px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  html[data-nav="bottombar"] #kx-tab-clip { display: block; }
+  /* 下部バーでは、選択されていないボタンの背景色をなくす（選択中の帯が見えるように） */
+  html[data-nav="bottombar"] .tab-menu .tab-button:not(.active) { background: transparent; }
+  html[data-nav="bottombar"] .kx-lens-el { display: block; }
   html[data-nav="bottombar"] body { padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
 }
 
-/* --- モーション軽減設定の端末では無効化 --- */
+/* --- モーション軽減設定では無効化 --- */
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
   .tab-content.active, .tab-content.active.kx-from-right, .tab-content.active.kx-from-left,
-  .modal[style*="display: flex"] .modal-content, .modal[style*="display:flex"] .modal-content,
-  .card-grid > .card, .notif-box, .card-img { animation: none !important; }
-  .btn:active, .tab-button:active { transform: none; }
+  .modal[style*="display: flex"] .modal-content, .modal[style*="display:flex"] .modal-content { animation: none !important; }
 }
 </style>
 <script>
-// タブ切り替えに方向（右へ進む／左へ戻る）を持たせるための薄いラッパー
+// タブ切り替え：方向つきスライド＋切り替え後にタブバーの選択窓を追随させる
 (function () {
   var order = ['home', 'search', 'makers', 'ranking', 'mypage'];
   var prev = window.switchTab;
@@ -7709,7 +7721,6 @@ html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active {
     var fromIdx = activeEl ? order.indexOf(activeEl.id) : -1;
     var toIdx = order.indexOf(tabId);
     var result = prev(tabId, push);
-    if (window._kxUpdateTabPill) { window._kxUpdateTabPill(); setTimeout(window._kxUpdateTabPill, 60); }
     if (toIdx >= 0 && fromIdx >= 0 && toIdx !== fromIdx) {
       var el = document.getElementById(tabId);
       if (el) {
@@ -7718,80 +7729,201 @@ html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active {
         el.classList.add(toIdx > fromIdx ? 'kx-from-right' : 'kx-from-left');
       }
     }
+    if (window._kxTabGo) window._kxTabGo();
     return result;
   };
 })();
-
-// タブバー：選択範囲だけが選択中スタイルになるクリップ＋スライド吸着（iOS風・下部バーでも有効）
+</script>
+<script>
+// タブバー：選択レンズ（色フィルター）＋スライド吸着 v3
+// ・文字は実ボタンだけが描き、レンズは色だけを重ねる（ズレ・二重化なし）
+// ・動きは requestAnimationFrame の補間のみ。監視は使わない
 (function () {
   var menu = document.getElementById('tabMenu');
   if (!menu) return;
-  var clip = document.createElement('div'); clip.id = 'kx-tab-clip';
-  var win = document.createElement('div'); win.id = 'kx-tab-window';
-  var clones = document.createElement('div'); clones.id = 'kx-tab-clones';
-  win.appendChild(clones); clip.appendChild(win); menu.appendChild(clip);
+  // スライドする帯（テーマ本来の選択中スタイル）だけを使う。色フィルターは使わない
+  var frame = document.createElement('div'); frame.id = 'kx-lens-frame'; frame.className = 'kx-lens-el';
+  menu.appendChild(frame);
+
+  var navHomeParent = menu.parentNode;
+  var navHomeNext = menu.nextSibling;
 
   function isBottomBar() { return document.documentElement.getAttribute('data-nav') === 'bottombar'; }
-  function slideEnabled() { return window.innerWidth > 768 || isBottomBar(); }
+  function enabled() { return window.innerWidth > 768 || isBottomBar(); }
   function visibleBtns() {
     return Array.prototype.filter.call(menu.querySelectorAll('.tab-button'), function (b) { return b.getClientRects().length > 0; });
   }
   function tabIdOf(btn) { return btn.id === 'mypage-tab' ? 'mypage' : btn.id.replace('tab-btn-', ''); }
 
-  function rebuildClones() {
-    clones.innerHTML = '';
-    clones.style.width = menu.scrollWidth + 'px';
-    visibleBtns().forEach(function (b) {
-      var c = document.createElement('button');
-      c.type = 'button';
-      c.className = 'tab-button active kx-clone';
-      c.textContent = b.textContent;
-      c.style.left = b.offsetLeft + 'px';
-      c.style.top = b.offsetTop + 'px';
-      c.style.width = b.offsetWidth + 'px';
-      c.style.height = b.offsetHeight + 'px';
-      clones.appendChild(c);
-    });
-  }
-  function setWin(left, width) {
-    win.style.left = left + 'px';
-    win.style.width = width + 'px';
-    clones.style.left = (-left) + 'px';
-  }
-  function update() {
-    if (!slideEnabled()) { menu.classList.remove('kx-clip-on'); win.style.opacity = '0'; return; }
-    menu.classList.add('kx-clip-on');
-    rebuildClones();
-    var active = menu.querySelector('.tab-button.active');
-    if (active && active.getClientRects().length > 0) {
-      win.style.opacity = '1';
-      setWin(active.offsetLeft, active.offsetWidth);
-    } else {
-      win.style.opacity = '0';
+  function syncNavPlacement() {
+    var wantBody = isBottomBar() && window.innerWidth <= 768;
+    if (wantBody && menu.parentNode !== document.body) {
+      document.body.appendChild(menu);
+      window.dispatchEvent(new Event('resize'));
+    } else if (!wantBody && menu.parentNode === document.body && navHomeParent) {
+      navHomeParent.insertBefore(menu, navHomeNext);
+      window.dispatchEvent(new Event('resize'));
     }
   }
-  window._kxUpdateTabPill = update;
-  window.addEventListener('resize', update);
-  window.addEventListener('load', function () { update(); setTimeout(update, 350); });
-  new MutationObserver(function () { setTimeout(update, 30); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-os', 'data-mode', 'data-nav'] });
-  var kxTabObserver = new MutationObserver(function () { setTimeout(update, 30); });
-  kxTabObserver.observe(menu, { attributes: true, attributeFilter: ['class', 'style'] });
-  menu.querySelectorAll('.tab-button').forEach(function (b) { kxTabObserver.observe(b, { attributes: true, attributeFilter: ['class', 'style'] }); });
-  setTimeout(update, 300);
 
-  var drag = null, suppressClick = false;
-  function nearest(clientX) {
-    var best = null, bestD = Infinity;
-    visibleBtns().forEach(function (b) {
+  var menuBT = 0, menuBL = 0; // メニューの border 幅（帯の座標補正用）
+  function measure() {
+    var mr = menu.getBoundingClientRect();
+    var sl = menu.scrollLeft;
+    var mcs = getComputedStyle(menu);
+    menuBT = parseFloat(mcs.borderTopWidth) || 0;
+    menuBL = parseFloat(mcs.borderLeftWidth) || 0;
+    return visibleBtns().map(function (b) {
       var r = b.getBoundingClientRect();
-      var d = Math.abs(r.left + r.width / 2 - clientX);
-      if (d < bestD) { bestD = d; best = b; }
+      return { btn: b, x: r.left - mr.left - menuBL + sl, w: r.width, y: r.top - mr.top - menuBT, h: r.height, cx: r.left - mr.left - menuBL + sl + r.width / 2 };
     });
+  }
+  var geo = [];
+
+  var st = { x: 0, w: 0, tx: 0, tw: 0, y: 0, h: 0, ty: 0, th: 0, raf: 0, dragging: false, shown: false, t0: 0 };
+  var kxOnBtn = null;
+  function apply() {
+    // 帯の位置・大きさを端末のピクセル単位に吸着させる。
+    // transform の中途半端な位置だと、止まった時のボタン自身の下線より
+    // 線がぼやけて見え、見た目が変わってしまうため（Windowsの拡大表示で顕著）
+    var dpr = window.devicePixelRatio || 1;
+    var sn = function (v) { return Math.round(v * dpr) / dpr; };
+    frame.style.transform = 'translate(' + sn(st.x) + 'px, ' + sn(st.y) + 'px)';
+    frame.style.width = sn(st.w) + 'px';
+    frame.style.height = sn(st.h) + 'px';
+    frame.style.visibility = (st.shown || st.dragging) ? 'visible' : 'hidden';
+    // レンズ中心に一番近いボタンの文字を、選択中と同色にして読みやすくする
+    var target = null;
+    if (st.shown || st.dragging) {
+      var c = st.x + st.w / 2, bestD = Infinity;
+      geo.forEach(function (g) { var d = Math.abs(g.cx - c); if (d < bestD) { bestD = d; target = g.btn; } });
+    }
+    if (target !== kxOnBtn) {
+      if (kxOnBtn) kxOnBtn.classList.remove('kx-on');
+      if (target) target.classList.add('kx-on');
+      kxOnBtn = target;
+    }
+  }
+  function loop() {
+    // スライド中にレイアウトが動いたら（フォント読み込み・スクロールバー出現など）、
+    // 目標を実ボタンに合わせて直す（最初の切り替えで帯がズレるのを防ぐ）
+    if (!st.dragging) {
+      var ab = menu.querySelector('.tab-button.active');
+      if (ab) {
+        var mr2 = menu.getBoundingClientRect();
+        var r2 = ab.getBoundingClientRect();
+        var gx = r2.left - mr2.left - menuBL + menu.scrollLeft, gy = r2.top - mr2.top - menuBT;
+        if (Math.abs(gx - st.tx) > 1 || Math.abs(r2.width - st.tw) > 1 || Math.abs(gy - st.ty) > 1 || Math.abs(r2.height - st.th) > 1) {
+          st.tx = gx; st.tw = r2.width; st.ty = gy; st.th = r2.height;
+        }
+      }
+    }
+    if (performance.now() - st.t0 > 900) {
+      // 時間切れ：目標へ即座に合わせて終える
+      st.x = st.tx; st.w = st.tw; st.y = st.ty; st.h = st.th;
+      st.raf = 0;
+      if (!st.dragging) { st.shown = false; releaseLens(); }
+      apply();
+      return;
+    }
+    var f = st.dragging ? 0.45 : 0.30;
+    st.x += (st.tx - st.x) * f;
+    st.w += (st.tw - st.w) * f;
+    st.y += (st.ty - st.y) * f;
+    st.h += (st.th - st.h) * f;
+    if (Math.abs(st.tx - st.x) < 0.4 && Math.abs(st.tw - st.w) < 0.4 && Math.abs(st.ty - st.y) < 0.4 && Math.abs(st.th - st.h) < 0.4) {
+      st.x = st.tx; st.w = st.tw; st.y = st.ty; st.h = st.th;
+      st.raf = 0;
+      if (!st.dragging) {
+        // 通常の切り替え時のみ、レンズを消して元の選択中スタイルに戻す
+        st.shown = false;
+        releaseLens();
+      }
+      // ★ ドラッグ中に指が止まってレンズが追いついても、ここで戻さない。
+      //   戻すと選択表示が元のタブに跳ね返って見え、ガクつきの原因になる
+      apply();
+      return;
+    }
+    apply();
+    st.raf = requestAnimationFrame(loop);
+  }
+  var settleTimer = null;
+  function releaseLens() {
+    if (!menu.classList.contains('kx-lens-on')) return;
+    menu.classList.add('kx-settling');
+    menu.classList.remove('kx-lens-on');
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(function () { menu.classList.remove('kx-settling'); }, 90);
+  }
+  function go(x, w, y, h, instant) {
+    st.tx = x; st.tw = w; st.ty = y; st.th = h;
+    if (instant) { st.x = x; st.w = w; st.y = y; st.h = h; apply(); return; }
+    st.shown = true;
+    menu.classList.add('kx-lens-on');
+    apply();
+    if (!st.raf) { st.t0 = performance.now(); st.raf = requestAnimationFrame(loop); }
+  }
+  function activeGeo() {
+    var active = menu.querySelector('.tab-button.active');
+    for (var i = 0; i < geo.length; i++) if (geo[i].btn === active) return geo[i];
+    return null;
+  }
+  function goToActive(instant) {
+    var g = activeGeo();
+    if (!g) { st.shown = false; releaseLens(); apply(); return; }
+    if (instant) { releaseLens(); st.shown = false; go(g.x, g.w, g.y, g.h, true); return; }
+    go(g.x, g.w, g.y, g.h, false);
+  }
+
+  function refresh(instant) {
+    if (st.dragging) return; // ドラッグ中に割り込むとレンズが元の位置へ跳ぶため
+    try {
+      syncNavPlacement();
+      if (!enabled()) { releaseLens(); st.shown = false; apply(); return; }
+      geo = measure();
+      goToActive(instant);
+    } catch (e) {
+      releaseLens();
+      st.shown = false; apply();
+    }
+  }
+  window._kxTabGo = function () { refresh(false); };
+
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { refresh(true); }, 150);
+  });
+  window.addEventListener('load', function () { refresh(true); setTimeout(function () { refresh(true); }, 400); });
+  setTimeout(function () { refresh(true); }, 300);
+
+  ['applyDesignTheme', 'applyColorMode', 'applyNavStyle'].forEach(function (name) {
+    var orig = window[name];
+    if (typeof orig !== 'function') return;
+    window[name] = function () {
+      var r = orig.apply(this, arguments);
+      setTimeout(function () { refresh(true); }, 60);
+      return r;
+    };
+  });
+
+  // スライド操作
+  var drag = null, suppressClick = false;
+  function nearest(cx) {
+    var best = null, bestD = Infinity;
+    geo.forEach(function (g) { var d = Math.abs(g.cx - cx); if (d < bestD) { bestD = d; best = g; } });
     return best;
   }
   menu.addEventListener('pointerdown', function (e) {
-    if (!slideEnabled() || (e.button !== undefined && e.button !== 0)) return;
+    if (!enabled() || (e.button !== undefined && e.button !== 0)) return;
+    if (!st.raf && menu.classList.contains('kx-lens-on')) {
+      // 前回のスライド状態が残っていたら掃除する
+      st.shown = false; releaseLens(); apply();
+    }
+    syncNavPlacement();
+    geo = measure();
     drag = { x0: e.clientX, moved: false, target: null, id: e.pointerId };
+    st.dragging = true;
   });
   menu.addEventListener('pointermove', function (e) {
     if (!drag) return;
@@ -7800,36 +7932,35 @@ html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active {
       try { menu.setPointerCapture(drag.id); } catch (_) {}
     }
     if (!drag.moved) return;
-    var b = nearest(e.clientX);
-    if (!b) return;
-    drag.target = b;
-    // 指の位置を中心に、選択範囲が連続的に追随する（項目単位でカクつかない）
-    var menuRect = menu.getBoundingClientRect();
-    var w = b.offsetWidth;
-    var center = e.clientX - menuRect.left + menu.scrollLeft;
-    var left = Math.max(0, Math.min(menu.scrollWidth - w, center - w / 2));
-    win.classList.add('kx-dragging');
-    win.style.opacity = '1';
-    setWin(left, w);
+    geo = measure();
+    var mr = menu.getBoundingClientRect();
+    var cx = e.clientX - mr.left + menu.scrollLeft;
+    var g = nearest(cx);
+    if (!g) return;
+    drag.target = g;
+    // ★ 帯は常にボタンの位置・大きさにぴったり合わせる（指の真下に置くとボタンをはみ出すため）
+    go(g.x, g.w, g.y, g.h, false);
   });
   function endDrag() {
     if (!drag) return;
     var target = drag.target, moved = drag.moved;
     drag = null;
-    win.classList.remove('kx-dragging');
+    st.dragging = false;
     if (moved && target) {
       suppressClick = true;
       setTimeout(function () { suppressClick = false; }, 80);
-      window.switchTab(tabIdOf(target));
+      window.switchTab(tabIdOf(target.btn));
+    } else {
+      goToActive(false);
     }
-    setTimeout(update, 40);
   }
   menu.addEventListener('pointerup', endDrag);
   menu.addEventListener('pointercancel', endDrag);
-  window.addEventListener('pointerup', function () { if (drag && !drag.moved) drag = null; });
+  window.addEventListener('pointerup', function () { if (drag && !drag.moved) { drag = null; st.dragging = false; } });
   menu.addEventListener('click', function (e) { if (suppressClick) { e.preventDefault(); e.stopPropagation(); } }, true);
 })();
-
+</script>
+<script>
 // デザイン設定モーダルの「モバイル表示」の選択状態を保存値で初期化
 (function () {
   var saved = 'hamburger';
@@ -7837,7 +7968,7 @@ html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active {
   if (typeof updateNavSelection === 'function') updateNavSelection(saved);
 })();
 
-// Liquid Glass テーマ限定：ボタンを引っ張ると数pxだけ引き伸びて、離すとバネで戻る
+// Liquid Glass テーマ限定：ボタンを引っ張ると硬いゴムのように少しだけ伸びて、離すと硬く戻る
 (function () {
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   var current = null, suppress = false;
@@ -7845,7 +7976,7 @@ html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active {
     if (document.documentElement.getAttribute('data-os') !== 'ios') return;
     var btn = e.target.closest ? e.target.closest('.btn') : null;
     if (!btn) return;
-    current = { el: btn, x0: e.clientX, y0: e.clientY };
+    current = { el: btn, x0: e.clientX, y0: e.clientY, big: false };
     btn.classList.add('kx-pulling');
   });
   document.addEventListener('pointermove', function (e) {
@@ -7865,7 +7996,7 @@ html[data-os="ios"][data-mode="light"] .tab-menu.kx-clip-on .tab-button.active {
     el.classList.remove('kx-pulling');
     el.classList.add('kx-release');
     el.style.transform = '';
-    setTimeout(function () { el.classList.remove('kx-release'); }, 550);
+    setTimeout(function () { el.classList.remove('kx-release'); }, 350);
     if (big) { suppress = true; setTimeout(function () { suppress = false; }, 80); }
   }
   document.addEventListener('pointerup', release);
