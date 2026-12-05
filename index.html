@@ -7656,8 +7656,8 @@ html[data-os="ios"][data-mode="light"] { --kx-accent: #007aff; }
      同じ詳細度で後勝ち上書きしてしまうため、選択中の見た目（光る背景＋水色の下線）を守る */
   .tab-menu .tab-button.active { background: rgba(0,210,255,0.05); border-bottom: 3px solid var(--main-color); }
 }
-.tab-menu.kx-lens-on .tab-button { background: transparent !important; }
-.tab-menu.kx-lens-on .tab-button.active { background: transparent !important; box-shadow: none !important; border-bottom-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; color: #aaa !important; }
+html[data-mode] .tab-menu.kx-lens-on .tab-button { background: transparent !important; }
+html[data-mode] .tab-menu.kx-lens-on .tab-button.active { background: transparent !important; box-shadow: none !important; border-bottom-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; color: #aaa !important; }
 html[data-os="android"] .tab-menu.kx-lens-on .tab-button.active { color: #BFC8CB !important; }
 html[data-os="default"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.active { color: #607585 !important; }
 html[data-os="windows"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.active { color: rgba(0, 0, 0, 0.6) !important; }
@@ -7704,17 +7704,20 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
   html[data-nav="bottombar"] body { padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
 }
 
-/* --- スマホ：タブ切り替えでタブ以外を動かさないための2点 ---
-   ① 中身のスライド/フェードをスマホでは無効化する。中身（画面全体）が
-      transform で動くと、その上に固定表示されているヘッダー（ログインボタン等）と
-      下部バーが毎フレーム再描画され、チラついて見えるため。スマホは即切り替えにする
-      （PCでは従来どおりスライドする）。
-   ② 切り替え中はヘッダーの表示状態を固定する（JS側で付け外し）。
-      中身の高さが変わってスクロール位置が丸め込まれると、本体のスクロール連動で
-      ヘッダー（ログインボタン含む）がスライドしてしまうのを防ぐ。 */
+/* --- スマホ：中身の横スワイプをブラウザに奪われないようにする ---
+   縦スクロール（pan-y）だけをブラウザに渡し、横の動きはページ側の
+   ポインタイベントで確実に受け取る。ホームのように画像カードだらけで
+   縦に長い画面では、これが無いと横スワイプがスクロール判定に奪われて
+   キャンセルされ、スワイプ切り替えが効かなかった。 */
 @media (max-width: 768px) {
-  .tab-content.active, .tab-content.active.kx-from-right, .tab-content.active.kx-from-left { animation: none !important; }
+  .tab-content { touch-action: pan-y; }
 }
+
+/* --- タブ切り替え中はヘッダーの表示状態を固定する（JS側で付け外し） ---
+   中身の高さが変わってスクロール位置が丸め込まれると、本体のスクロール連動で
+   ヘッダー（ログインボタン含む）がスライドしてしまうのを防ぐ。
+   ※ 中身のスライド/フェード自体はスマホでも従来どおり動かす
+     （一度無効化したが、ユーザーの指示で復活させた）。 */
 #header-wrapper.kx-pin-show { transform: none !important; transition: none !important; }
 #header-wrapper.kx-pin-hide { transform: translateY(-100%) !important; transition: none !important; }
 
