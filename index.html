@@ -493,7 +493,8 @@ async function loadDealBoardList() {
             <br>
             <span style="font-size:0.85rem; color:#aaa;">相手: ${isBuyer ? 'メーカー' : esc(o.buyerName || '不明')}</span>
             <br>
-            <span style="font-size:0.75rem; color:#888;">注文ID: ${esc(o.orderId)}</span>
+            <span style="font-size:0.75rem; color:#888;">注文ID: ${esc(o.orderId)}</span><br>
+            <button class="btn btn-secondary" style="margin-top:6px; padding:4px 12px; font-size:0.8rem;" data-action="open-order-status" data-role="${isBuyer ? 'buyer' : 'maker'}" data-order-id="${esc(o.orderId)}">📦 注文状況</button>
           </div>
           <div style="font-size:1.5rem; color:#00d2ff;">›</div>
         </div>
@@ -2939,6 +2940,7 @@ input[type="file"].cfi-hidden {
 <div id="my-orders-section">
   <h3>📋 自分の注文ステータス</h3>
   <button class="btn" onclick="showMyOrders()">注文履歴を表示</button>
+  <button class="btn btn-secondary" onclick="openBuyerStats()">📊 購入統計</button>
   <div id="my-orders-container" style="margin-top:15px;"></div>
 </div>
       <h2>メーカー＆店舗管理</h2>
@@ -3655,6 +3657,10 @@ document.addEventListener('click', function (e) {
       e.stopPropagation();
       openCancelOrderModal(el.dataset.orderId);
       break;
+    case 'open-order-status':
+      e.stopPropagation();
+      openOrderStatus(el.dataset.orderId, el.dataset.role);
+      break;
     // 追加が必要なものはここに追記
   }
 });
@@ -3842,6 +3848,7 @@ async function showMyOrders() {
       <br><button class="btn btn-secondary" style="margin-top:5px;"
               data-action="open-deal-board"
               data-order-id="${esc(o.orderId)}">📋 取引ボード${o.status === '納車完了' ? '（完了）' : ''}</button>
+      ${o.status !== 'キャンセル' ? `<br><button class="btn btn-secondary" style="margin-top:5px;" data-action="open-order-status" data-role="buyer" data-order-id="${esc(o.orderId)}">📦 注文状況を確認</button>` : ''}
       </div>
     `;
   }).join('');
@@ -3883,18 +3890,10 @@ function showNextAnnouncement() {
   // タイトルは textContent で設定（HTML として解釈させない）
   document.getElementById('announcement-title').textContent = '📢 ' + (ann.title || '');
 
-  // 本文をまず HTML エスケープ（DOMPurify 相当を最低限実現）
-  const safeContent = esc(ann.content || '');
-
-  // エスケープ後の文字列に対して URL をリンク化
-  // `&amp;` を含む URL も `[^\s<>"']` で拾える
-  const contentWithLinks = safeContent.replace(
-    /(https?:\/\/[^\s<>"']+)/g,
-    function (url) {
-      return '<a href="' + url + '" target="_blank" rel="noopener noreferrer" style="color:var(--main-color);text-decoration:underline;">' + url + '</a>';
-    }
-  );
-  document.getElementById('announcement-body').innerHTML = contentWithLinks;
+  // 本文：装飾タグ・画像・リンクを解釈して表示（中身は formatAnnouncementContent が安全に処理）
+  const contentWithLinks = formatAnnouncementContent(ann.content);
+  const annImgHtml = ann.imageUrl ? '<img src="' + esc(addRwParam(ann.imageUrl)) + '" style="width:100%; border-radius:6px; margin-bottom:10px; display:block;">' : '';
+  document.getElementById('announcement-body').innerHTML = annImgHtml + contentWithLinks;
   
   // OKボタンのイベントを設定（既存のイベントをクリア）
   const okBtn = document.getElementById('announcement-ok-btn');
@@ -3923,6 +3922,24 @@ function showNextAnnouncement() {
     }
   });
   
+  // ★ 車両つきのお知らせ（フォロー通知・納車通知）では「車両を見る」ボタンを出す
+  const annCarBtn = document.getElementById('announcement-car-btn');
+  if (annCarBtn) {
+    const newAnnCarBtn = annCarBtn.cloneNode(true);
+    annCarBtn.parentNode.replaceChild(newAnnCarBtn, annCarBtn);
+    if (ann.carId) {
+      newAnnCarBtn.style.display = '';
+      newAnnCarBtn.addEventListener('click', function() {
+        callGasApi('markAnnouncementRead', { uid: window.currentUser.uid, announcementId: ann.announcementId }, false).catch(function() {});
+        currentAnnouncementIndex++;
+        closeModal('announcement-modal');
+        openCarDetail(ann.carId);
+      });
+    } else {
+      newAnnCarBtn.style.display = 'none';
+    }
+  }
+
   // モーダルを表示
   document.getElementById('announcement-modal').style.display = 'flex';
 }
@@ -4949,6 +4966,10 @@ const enrichedCars = await enrichCarsWithMakerIcons(cars);
 
     async function loadMakers() {
   const makers = await callGasApi('getMakers');
+  let myFollows = [];
+  if (window.currentUser) {
+    try { myFollows = await callGasApi('getMyFollows', {}, false) || []; } catch (e) {}
+  }
   const grid = document.getElementById('maker-grid');
   grid.innerHTML = (makers || []).map(m => {
     // Twitterリンク（@を除去してURLを生成）
@@ -4965,6 +4986,7 @@ const enrichedCars = await enrichCarsWithMakerIcons(cars);
     }
     
     const iconUrl = m.iconUrl || 'https://placehold.co/44x44?text=M';
+    const followed = myFollows.indexOf(m.makerId) >= 0;
 
 return `
   <div class="card" style="cursor:pointer;"
@@ -4986,6 +5008,7 @@ return `
           </div>
 
           <button class="btn" style="width:100%; margin-top:5px;">このメーカーの車両を見る</button>
+          <button class="btn ${followed ? 'btn-secondary' : ''}" style="width:100%; margin-top:5px;" data-follow-btn="${esc(m.makerId)}" onclick="event.stopPropagation(); toggleFollowMaker('${esc(m.makerId)}')">${followed ? '✓ フォロー中' : '＋ フォローする'}</button>
         </div>
       </div>
     `;
@@ -5619,6 +5642,13 @@ async function loadMypageData() {
   //   使用箇所のインライン map のみエスケープすればよい
 
   adminContainer.innerHTML = `
+    <!-- 売上アナリティクス -->
+    <hr style="border-color: #333; margin: 20px 0;">
+    <div>
+      <h3>📊 売上アナリティクス</h3>
+      <p style="color:#aaa; font-size:0.85rem;">売上・台数・傾向・ランキングを期間を変えて見られます。</p>
+      <button class="btn" onclick="openMakerAnalytics()">アナリティクスを開く</button>
+    </div>
     <!-- クーポン発行 -->
     <hr style="border-color: #333; margin: 20px 0;">
     <div id="coupon-management">
@@ -5675,6 +5705,7 @@ async function loadMypageData() {
       ${o.status === 'キャンセル' && o.cancelReason ? `<br><span style="color:#ff6b6b;">キャンセル理由: ${esc(o.cancelReason)}</span>` : ''}
       ${o.status === '納車完了' ? `<br><button class="btn btn-danger" style="margin-top:5px;" data-action="delete-order" data-order-id="${esc(o.orderId)}">🗑 削除</button>` : ''}
 <br><button class="btn btn-secondary" style="margin-top:5px;" data-action="open-deal-board" data-order-id="${esc(o.orderId)}">📋 取引ボード${o.status === '納車完了' ? '（完了）' : ''}</button>
+      ${o.status === '注文済' ? `<br><button class="btn btn-secondary" style="margin-top:5px;" data-action="open-order-status" data-role="maker" data-order-id="${esc(o.orderId)}">📦 製作状況を設定</button>` : ''}
 
     </div>
   `;
@@ -7525,6 +7556,7 @@ window._bannedCheckInProgress = true;
     <div id="announcement-body" style="white-space: pre-wrap; margin: 15px 0; max-height: 300px; overflow-y: auto; background: #0a0c1b; padding: 12px; border-radius: 4px;">
     </div>
     <div style="text-align: right;">
+      <button class="btn btn-secondary" id="announcement-car-btn" style="display:none; margin-right:8px;">🚗 車両を見る</button>
       <button class="btn" id="announcement-ok-btn">OK</button>
     </div>
   </div>
@@ -7549,11 +7581,37 @@ function annListDate(iso) {
   var p = function (n) { return String(n).padStart(2, '0'); };
   return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
-function annListContentHtml(content) {
-  // 既存のお知らせ表示と同じ手順（エスケープ→URLリンク化）
-  return esc(content || '').replace(/(https?:\/\/[^\s<>"']+)/g, function (url) {
+// ===== お知らせ本文の装飾フォーマッタ =====
+// 対応タグ: [b]太字[/b] / [big]大きく[/big] / [small]小さく[/small]
+//           [color=red]色文字[/color]（色名 or #RRGGBB） / [center]中央寄せ[/center]
+//           [img]画像URL[/img]
+// 画像URL（.gif/.png/.jpg/.webp）をそのまま貼っても画像として表示する。
+// 必ず全体をエスケープしてから解釈するので、HTMLタグは無効化される。
+function formatAnnouncementContent(raw) {
+  var tokens = [];
+  function stash(html) { tokens.push(html); return '\u0001' + (tokens.length - 1) + '\u0002'; }
+  function imgHtml(url) { return '<img src="' + url + '" style="max-width:100%; border-radius:6px; margin:6px 0; display:block;" loading="lazy">'; }
+  var s = esc(raw || '');
+  s = s.replace(/\[img\](https?:\/\/[^\s\[\]]+)\[\/img\]/gi, function (m, url) { return stash(imgHtml(url)); });
+  s = s.replace(/(^|[\s　])(https?:\/\/[^\s<>"']+?\.(?:gif|png|jpe?g|webp)(?:\?[^\s<>"']*)?)/gi, function (m, pre, url) { return pre + stash(imgHtml(url)); });
+  s = s.replace(/(https?:\/\/[^\s<>"']+)/g, function (url) {
     return '<a href="' + url + '" target="_blank" rel="noopener noreferrer" style="color:var(--main-color);text-decoration:underline;">' + url + '</a>';
   });
+  s = s.replace(/\[color=([a-zA-Z]+|#[0-9a-fA-F]{6})\]([\s\S]*?)\[\/color\]/gi, function (m, c, inner) {
+    var named = { red: '#ff6b6b', orange: '#ffa94d', green: '#69db7c', blue: '#4da6ff', pink: '#f783ac', gold: '#ffd43b', purple: '#b197fc', white: '#ffffff' };
+    var col = named[String(c).toLowerCase()] || (/^#[0-9a-fA-F]{6}$/.test(c) ? c : null);
+    return col ? '<span style="color:' + col + ';">' + inner + '</span>' : inner;
+  });
+  s = s.replace(/\[b\]([\s\S]*?)\[\/b\]/gi, '<strong>$1</strong>');
+  s = s.replace(/\[big\]([\s\S]*?)\[\/big\]/gi, '<span style="font-size:1.25em; font-weight:bold;">$1</span>');
+  s = s.replace(/\[small\]([\s\S]*?)\[\/small\]/gi, '<span style="font-size:0.8em; opacity:0.75;">$1</span>');
+  s = s.replace(/\[center\]([\s\S]*?)\[\/center\]/gi, '<div style="text-align:center;">$1</div>');
+  s = s.replace(/\n/g, '<br>');
+  s = s.replace(/\u0001(\d+)\u0002/g, function (m, i) { return tokens[Number(i)]; });
+  return s;
+}
+function annListContentHtml(content) {
+  return formatAnnouncementContent(content);
 }
 async function openAnnouncementList() {
   var modal = document.getElementById('announcement-list-modal');
@@ -7582,11 +7640,14 @@ async function openAnnouncementList() {
     return '<div style="border-bottom:1px solid #2a2a4a; padding:10px 4px;">'
       + '<div onclick="toggleAnnouncementItem(' + i + ')" style="cursor:pointer; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">'
       + (ann.isRead ? '' : '<span class="ann-unread-dot" style="width:8px; height:8px; border-radius:50%; background:#e94560; flex:0 0 auto;"></span>')
+      + (ann.imageUrl ? '<img src="' + esc(addRwParam(ann.imageUrl)) + '" style="width:44px; height:44px; object-fit:cover; border-radius:6px; flex:0 0 auto;">' : '')
       + tag + unread
       + '<span style="font-weight:' + (ann.isRead ? 'normal' : 'bold') + '; flex:1 1 140px;">' + esc(ann.title || '') + '</span>'
       + '<span style="color:#888; font-size:0.78rem;">' + annListDate(ann.createdAt) + '</span>'
       + '</div>'
-      + '<div id="ann-list-body-' + i + '" style="display:none; white-space:pre-wrap; margin-top:8px; background:#0a0c1b; padding:12px; border-radius:4px; font-size:0.9rem;">' + annListContentHtml(ann.content) + '</div>'
+      + '<div id="ann-list-body-' + i + '" style="display:none; white-space:pre-wrap; margin-top:8px; background:#0a0c1b; padding:12px; border-radius:4px; font-size:0.9rem;">' + annListContentHtml(ann.content)
+      + (ann.carId ? '<br><button class="btn" style="margin-top:8px;" onclick="closeModal(\'announcement-list-modal\'); openCarDetail(\'' + esc(ann.carId) + '\')">🚗 車両詳細を見る</button>' : '')
+      + '</div>'
       + '</div>';
   }).join('');
 }
@@ -7660,6 +7721,9 @@ function toggleAnnouncementItem(i) {
       この取引は完了しているため、閲覧のみ可能です。
     </div>
     <div id="deal-board-history" style="flex:1; overflow-y:auto; padding:8px; background:#0a0c1b; border-radius:6px; min-height:200px; max-height:50vh;"></div>
+    <div style="margin-top:8px;">
+      <button class="btn btn-secondary" style="padding:4px 12px; font-size:0.8rem;" onclick="openDealTemplates()">📝 定型文</button>
+    </div>
     <div id="deal-board-input-area" style="display:flex; gap:8px; align-items:flex-end; margin-top:10px;">
       <textarea id="deal-content" placeholder="連絡内容を入力..." rows="2" style="flex:1; padding:8px; background:#0f1428; color:#fff; border:1px solid #333; border-radius:4px; resize:vertical;"></textarea>
       <button class="btn" onclick="submitDealContent()" style="padding:8px 20px; font-size:1.1rem;">▶</button>
@@ -7680,6 +7744,324 @@ function toggleAnnouncementItem(i) {
     </div>
   </div>
 </div>
+
+<!-- ===== 注文状況モーダル ===== -->
+<div id="order-status-modal" class="modal">
+  <div class="modal-content" style="max-width:520px;">
+    <h3>📦 注文状況</h3>
+    <div id="order-status-body" style="margin-top:10px;"></div>
+    <div style="text-align:right; margin-top:10px;">
+      <button class="btn btn-secondary" onclick="closeModal('order-status-modal')">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 取引ボード定型文モーダル ===== -->
+<div id="deal-template-modal" class="modal">
+  <div class="modal-content" style="max-width:520px;">
+    <h3>📝 定型文</h3>
+    <p style="color:#aaa; font-size:0.85rem;">タップすると入力欄に入ります（そのまま編集してから送信できます）。</p>
+    <div id="deal-template-list" style="max-height:60vh; overflow-y:auto; margin-top:10px;"></div>
+    <div style="text-align:right; margin-top:10px;">
+      <button class="btn btn-secondary" onclick="closeModal('deal-template-modal')">閉じる</button>
+    </div>
+  </div>
+</div>
+<script>
+// ===== メーカーフォロー =====
+async function toggleFollowMaker(makerId) {
+  if (!window.currentUser) { alert('フォローするにはログインしてください。'); return; }
+  var btns = document.querySelectorAll('[data-follow-btn="' + makerId + '"]');
+  var isFollowing = btns.length && btns[0].textContent.indexOf('フォロー中') >= 0;
+  var res = await callGasApi(isFollowing ? 'unfollowMaker' : 'followMaker', { makerId: makerId }, false);
+  if (!res) { showToast('⚠️ 通信に失敗しました'); return; }
+  var nowFollowing = !!res.following;
+  btns.forEach(function (b) {
+    b.textContent = nowFollowing ? '✓ フォロー中' : '＋ フォローする';
+    b.classList.toggle('btn-secondary', nowFollowing);
+  });
+  showToast(nowFollowing ? '✅ フォローしました。新車やクーポン、販売ステータスの変更をお知らせします' : 'フォローを解除しました');
+}
+
+// ===== 注文状況（製作ステータス） =====
+var ORDER_STATUS_STEPS = ['承りました', '準備中です', '制作中です', '完成いたしました', '納車可能です'];
+var orderStatusCtx = { orderId: null, role: null };
+async function openOrderStatus(orderId, role) {
+  orderStatusCtx = { orderId: orderId, role: role };
+  document.getElementById('order-status-modal').style.display = 'flex';
+  await renderOrderStatus();
+}
+async function renderOrderStatus() {
+  var body = document.getElementById('order-status-body');
+  body.innerHTML = '<p style="color:#aaa;">読み込み中...</p>';
+  var res = await callGasApi('getOrderStatus', { orderId: orderStatusCtx.orderId }, false);
+  if (!res) { body.innerHTML = '<p style="color:#e94560;">取得に失敗しました。</p>'; return; }
+  var html = '';
+  if (orderStatusCtx.role === 'maker') {
+    html += '<p style="color:#aaa; font-size:0.85rem;">製作状況を設定すると、お客様の注文状況に反映されます。「納車可能です」にした時だけ、お客様にお知らせが届きます。</p>';
+    html += '<div style="display:flex; flex-wrap:wrap; gap:6px; margin:10px 0;">' + ORDER_STATUS_STEPS.map(function (s) {
+      return '<button class="btn' + (res.current === s ? '' : ' btn-secondary') + '" style="padding:6px 10px; font-size:0.85rem;" onclick="submitOrderStatus(\'' + s + '\')">' + (res.current === s ? '✓ ' : '') + s + '</button>';
+    }).join('') + '</div>';
+  } else if (res.current) {
+    html += '<p>現在の状況：<strong style="color:var(--main-color);">' + esc(res.current) + '</strong></p>';
+  }
+  if (!res.history.length) {
+    html += '<p style="color:#888;">まだ状況の更新はありません。</p>';
+  } else {
+    var items = res.history.slice().reverse();
+    html += '<div style="margin-top:12px;">' + items.map(function (h, idx) {
+      return '<div style="display:flex; gap:10px;">'
+        + '<div style="display:flex; flex-direction:column; align-items:center;">'
+        + '<div style="width:12px; height:12px; border-radius:50%; background:' + (idx === 0 ? 'var(--main-color)' : '#3a3f5c') + '; flex:0 0 auto; margin-top:3px;"></div>'
+        + (idx < items.length - 1 ? '<div style="width:2px; flex:1; background:#3a3f5c; min-height:22px;"></div>' : '')
+        + '</div>'
+        + '<div style="padding-bottom:14px;"><strong>' + esc(h.status) + '</strong><br><span style="color:#888; font-size:0.8rem;">' + annListDate(h.at) + '</span></div>'
+        + '</div>';
+    }).join('') + '</div>';
+  }
+  body.innerHTML = html;
+}
+async function submitOrderStatus(status) {
+  var res = await callGasApi('setOrderStatus', { orderId: orderStatusCtx.orderId, status: status }, true);
+  if (res) {
+    showToast('✅ ステータスを「' + status + '」に更新しました');
+    await renderOrderStatus();
+  }
+}
+
+// ===== 取引ボード定型文 =====
+var DEAL_TEMPLATES = [
+  { cat: 'あいさつ・お礼', text: 'ご注文ありがとうございます！確認しました。' },
+  { cat: 'あいさつ・お礼', text: 'ありがとうございます！よろしくお願いいたします。' },
+  { cat: 'あいさつ・お礼', text: 'お世話になっております。' },
+  { cat: 'あいさつ・お礼', text: 'この度はありがとうございました！またのご利用をお待ちしております。' },
+  { cat: '製作・進捗', text: 'これから製作に入ります。完成までしばらくお待ちください。' },
+  { cat: '製作・進捗', text: '製作を開始しました。' },
+  { cat: '製作・進捗', text: '現在製作中です。進捗があり次第ご連絡します。' },
+  { cat: '製作・進捗', text: 'もう少しで完成します。' },
+  { cat: '製作・進捗', text: '完成いたしました！内容をご確認ください。' },
+  { cat: '納車', text: '納車の準備ができました。ご都合のよいタイミングでお声がけください。' },
+  { cat: '納車', text: '納車いたしました。ありがとうございました！' },
+  { cat: '確認・質問', text: 'オプションの内容は○○でお間違いないでしょうか？' },
+  { cat: '確認・質問', text: 'カラーは○○でお間違いないでしょうか？' },
+  { cat: '確認・質問', text: 'ご不明点があればお気軽にご連絡ください。' },
+  { cat: '確認・質問', text: '進捗はいかがでしょうか？お手すきの際に教えていただけると助かります。' },
+  { cat: 'お詫び・遅延', text: '申し訳ありません、製作が少し遅れています。完成までもうしばらくお待ちください。' },
+  { cat: 'お詫び・遅延', text: 'ご連絡が遅くなり申し訳ありません。' },
+  { cat: 'X・連絡', text: '詳しいやり取りはXのDMでも可能です。お気軽にどうぞ。' },
+  { cat: 'X・連絡', text: 'XのDMでも連絡できますので、そちらでも大丈夫です。' },
+  { cat: '購入者から', text: '注文しました。よろしくお願いします！' },
+  { cat: '購入者から', text: '楽しみに待っています。よろしくお願いします。' },
+  { cat: '購入者から', text: '内容を確認しました。問題ありません。' }
+];
+function openDealTemplates() {
+  var list = document.getElementById('deal-template-list');
+  var lastCat = '';
+  list.innerHTML = DEAL_TEMPLATES.map(function (tpl, i) {
+    var head = tpl.cat !== lastCat ? '<p style="color:var(--main-color); font-weight:bold; margin:14px 0 6px;">' + esc(tpl.cat) + '</p>' : '';
+    lastCat = tpl.cat;
+    return head + '<button class="btn btn-secondary" style="display:block; width:100%; text-align:left; margin:4px 0; padding:8px 12px; font-size:0.9rem;" onclick="insertDealTemplate(' + i + ')">' + esc(tpl.text) + '</button>';
+  }).join('');
+  document.getElementById('deal-template-modal').style.display = 'flex';
+}
+function insertDealTemplate(i) {
+  var tpl = DEAL_TEMPLATES[i];
+  if (!tpl) return;
+  var ta = document.getElementById('deal-content');
+  if (ta) {
+    ta.value = ta.value ? ta.value.replace(/\s+$/, '') + '\n' + tpl.text : tpl.text;
+    ta.focus();
+  }
+  closeModal('deal-template-modal');
+}
+</script>
+
+<!-- ===== 購入統計モーダル ===== -->
+<div id="buyer-stats-modal" class="modal">
+  <div class="modal-content" style="max-width:640px;">
+    <h3>📊 購入統計</h3>
+    <div id="buyer-stats-body" style="margin-top:10px;"></div>
+    <div style="text-align:right; margin-top:10px;">
+      <button class="btn btn-secondary" onclick="closeModal('buyer-stats-modal')">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 売上アナリティクスモーダル ===== -->
+<div id="maker-analytics-modal" class="modal">
+  <div class="modal-content" style="max-width:720px;">
+    <h3>📊 売上アナリティクス</h3>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; align-items:center;">
+      <select id="ana-scope" onchange="renderMakerAnalytics()" style="padding:8px; background:#0f1428; color:#fff; border:1px solid #333; border-radius:4px;">
+        <option value="all">すべて（未納車含む）</option>
+        <option value="delivered">納車済みのみ</option>
+      </select>
+      <select id="ana-period" onchange="renderMakerAnalytics()" style="padding:8px; background:#0f1428; color:#fff; border:1px solid #333; border-radius:4px;">
+        <option value="all">全期間</option>
+        <option value="thisMonth">今月</option>
+        <option value="lastMonth">先月</option>
+        <option value="3months">直近3ヶ月</option>
+        <option value="thisYear">今年</option>
+        <option value="custom">期間を指定</option>
+      </select>
+      <span id="ana-custom-range" style="display:none; gap:6px; align-items:center;">
+        <input type="date" id="ana-from" onchange="renderMakerAnalytics()" style="padding:7px; background:#0f1428; color:#fff; border:1px solid #333; border-radius:4px;">
+        <span style="color:#aaa;">〜</span>
+        <input type="date" id="ana-to" onchange="renderMakerAnalytics()" style="padding:7px; background:#0f1428; color:#fff; border:1px solid #333; border-radius:4px;">
+      </span>
+    </div>
+    <div id="maker-analytics-body" style="margin-top:12px; max-height:65vh; overflow-y:auto;"></div>
+    <div style="text-align:right; margin-top:10px;">
+      <button class="btn btn-secondary" onclick="closeModal('maker-analytics-modal')">閉じる</button>
+    </div>
+  </div>
+</div>
+<script>
+// ===== 統計の共通ヘルパー =====
+function statsMoney(n) { return Number(n || 0).toLocaleString() + ' CR'; }
+function statsParseDate(s) { const d = new Date(s); return isNaN(d.getTime()) ? null : d; }
+function statsYm(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+function statsBarsHtml(rows) {
+  const max = Math.max.apply(null, rows.map(function (r) { return r.value; }).concat([1]));
+  return rows.map(function (r) {
+    const pct = Math.max(2, Math.round(r.value / max * 100));
+    return '<div style="margin:6px 0;">'
+      + '<div style="display:flex; justify-content:space-between; font-size:0.85rem;"><span>' + esc(r.label) + '</span><span><strong>' + statsMoney(r.value) + '</strong>' + (r.sub ? ' <span style="color:#888;">' + esc(r.sub) + '</span>' : '') + '</span></div>'
+      + '<div style="background:#0a0c1b; border-radius:4px; height:10px; margin-top:3px;"><div style="background:var(--main-color); height:10px; border-radius:4px; width:' + pct + '%;"></div></div>'
+      + '</div>';
+  }).join('');
+}
+function statsCardsHtml(cards) {
+  return '<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px;">' + cards.map(function (c) {
+    return '<div style="background:#0a0c1b; border:1px solid #2a2a4a; border-radius:8px; padding:10px;"><div style="color:#888; font-size:0.75rem;">' + esc(c.label) + '</div><div style="font-size:1.15rem; font-weight:bold; margin-top:2px;">' + esc(c.value) + '</div>' + (c.sub ? '<div style="color:#888; font-size:0.75rem;">' + esc(c.sub) + '</div>' : '') + '</div>';
+  }).join('') + '</div>';
+}
+
+// ===== 購入統計（購入者向け） =====
+async function openBuyerStats() {
+  if (!window.currentUser) { alert('ログインしてください。'); return; }
+  document.getElementById('buyer-stats-modal').style.display = 'flex';
+  const body = document.getElementById('buyer-stats-body');
+  body.innerHTML = '<p style="color:#aaa;">読み込み中...</p>';
+  const res = await callGasApi('getBuyerStats', { uid: window.currentUser.uid }, false);
+  if (!res || !res.orders) { body.innerHTML = '<p style="color:#e94560;">取得に失敗しました。</p>'; return; }
+  const orders = res.orders;
+  const valid = orders.filter(function (o) { return o.status !== 'キャンセル'; });
+  const total = valid.reduce(function (s, o) { return s + (Number(o.totalPrice) || 0); }, 0);
+  let makerNames = {};
+  try {
+    const makers = await callGasApi('getMakers', {}, false) || [];
+    makers.forEach(function (m) { makerNames[m.makerId] = m.makerName; });
+  } catch (e) {}
+  let html = statsCardsHtml([
+    { label: '購入台数', value: valid.length + ' 台' },
+    { label: '合計金額', value: statsMoney(total) },
+    { label: '平均単価', value: valid.length ? statsMoney(Math.round(total / valid.length)) : '0 CR' }
+  ]);
+  // 月別の支出
+  const byMonth = {};
+  valid.forEach(function (o) { const d = statsParseDate(o.createdAt); if (d) { const k = statsYm(d); byMonth[k] = (byMonth[k] || 0) + (Number(o.totalPrice) || 0); } });
+  const monthRows = Object.keys(byMonth).sort().reverse().slice(0, 12).map(function (k) { return { label: k.replace('-', '/'), value: byMonth[k] }; });
+  if (monthRows.length) html += '<h4 style="margin:16px 0 4px;">月別の支出</h4>' + statsBarsHtml(monthRows);
+  // 買った車一覧
+  html += '<h4 style="margin:16px 0 4px;">買った車一覧</h4>';
+  if (!orders.length) {
+    html += '<p style="color:#888;">購入履歴はありません。</p>';
+  } else {
+    html += orders.map(function (o) {
+      const cancelled = o.status === 'キャンセル';
+      return '<div class="notif-box" style="' + (cancelled ? 'opacity:0.55;' : '') + '">'
+        + '<strong>' + esc(o.carName) + '</strong>' + (o.makerId && makerNames[o.makerId] ? ' <span style="color:#888; font-size:0.8rem;">' + esc(makerNames[o.makerId]) + '</span>' : '')
+        + '<br><span style="color:var(--main-color); font-weight:bold;">' + statsMoney(o.totalPrice) + '</span>'
+        + ' <span style="color:#888; font-size:0.8rem;">' + esc(o.gradeName || '') + (o.colorName ? ' / ' + esc(o.colorName) : '') + '</span>'
+        + '<br><span style="font-size:0.8rem; color:#aaa;">' + annListDate(o.createdAt) + ' ・ ' + esc(o.status) + '</span>'
+        + '</div>';
+    }).join('');
+    html += '<p style="color:#888; font-size:0.8rem;">※キャンセルした注文は合計に含みません。</p>';
+  }
+  body.innerHTML = html;
+}
+
+// ===== 売上アナリティクス（メーカー向け） =====
+var makerAnalyticsOrders = null;
+async function openMakerAnalytics() {
+  document.getElementById('maker-analytics-modal').style.display = 'flex';
+  const body = document.getElementById('maker-analytics-body');
+  body.innerHTML = '<p style="color:#aaa;">読み込み中...</p>';
+  const res = await callGasApi('getMakerAnalytics', { uid: window.currentUser.uid }, false);
+  makerAnalyticsOrders = (res && res.orders) ? res.orders : [];
+  renderMakerAnalytics();
+}
+function renderMakerAnalytics() {
+  const body = document.getElementById('maker-analytics-body');
+  if (!makerAnalyticsOrders) return;
+  const scope = document.getElementById('ana-scope').value;
+  const period = document.getElementById('ana-period').value;
+  document.getElementById('ana-custom-range').style.display = period === 'custom' ? 'inline-flex' : 'none';
+  const all = makerAnalyticsOrders;
+  const statusCount = { '注文済': 0, '納車完了': 0, 'キャンセル': 0 };
+  all.forEach(function (o) { if (statusCount[o.status] !== undefined) statusCount[o.status]++; });
+  // 対象フィルタ（キャンセルは売上に含めない）
+  let base = all.filter(function (o) { return o.status !== 'キャンセル'; });
+  if (scope === 'delivered') base = base.filter(function (o) { return o.status === '納車完了'; });
+  // 期間フィルタ
+  const now = new Date();
+  let from = null, to = null;
+  if (period === 'thisMonth') { from = new Date(now.getFullYear(), now.getMonth(), 1); }
+  else if (period === 'lastMonth') { from = new Date(now.getFullYear(), now.getMonth() - 1, 1); to = new Date(now.getFullYear(), now.getMonth(), 1); }
+  else if (period === '3months') { from = new Date(now.getFullYear(), now.getMonth() - 2, 1); }
+  else if (period === 'thisYear') { from = new Date(now.getFullYear(), 0, 1); }
+  else if (period === 'custom') {
+    const fv = document.getElementById('ana-from').value, tv = document.getElementById('ana-to').value;
+    if (fv) from = new Date(fv + 'T00:00:00');
+    if (tv) to = new Date(tv + 'T23:59:59');
+  }
+  const rows = base.filter(function (o) {
+    if (!from && !to) return true;
+    const d = statsParseDate(o.createdAt);
+    if (!d) return false;
+    if (from && d < from) return false;
+    if (to && d >= to) return false;
+    return true;
+  });
+  const total = rows.reduce(function (s, o) { return s + (Number(o.totalPrice) || 0); }, 0);
+  const buyers = {};
+  rows.forEach(function (o) { if (o.buyerName) buyers[o.buyerName] = true; });
+  // 前月比（対象フィルタ適用後の全期間データで計算）
+  const thisYm = statsYm(now), lastD = new Date(now.getFullYear(), now.getMonth() - 1, 1), lastYm = statsYm(lastD);
+  let thisTotal = 0, lastTotal = 0;
+  base.forEach(function (o) { const d = statsParseDate(o.createdAt); if (!d) return; const k = statsYm(d); if (k === thisYm) thisTotal += Number(o.totalPrice) || 0; else if (k === lastYm) lastTotal += Number(o.totalPrice) || 0; });
+  let momSub = '';
+  if (lastTotal > 0) { const pct = Math.round((thisTotal - lastTotal) / lastTotal * 100); momSub = '先月 ' + statsMoney(lastTotal) + '（' + (pct >= 0 ? '+' : '') + pct + '%）'; }
+  let html = statsCardsHtml([
+    { label: '売上合計', value: statsMoney(total) },
+    { label: '販売台数', value: rows.length + ' 台' },
+    { label: '平均単価', value: rows.length ? statsMoney(Math.round(total / rows.length)) : '0 CR' },
+    { label: '購入者数', value: Object.keys(buyers).length + ' 人' },
+    { label: '今月の売上', value: statsMoney(thisTotal), sub: momSub }
+  ]);
+  html += '<p style="color:#888; font-size:0.8rem; margin-top:8px;">全注文の内訳：注文済 ' + statusCount['注文済'] + ' 件 ／ 納車完了 ' + statusCount['納車完了'] + ' 件 ／ キャンセル ' + statusCount['キャンセル'] + ' 件（キャンセルは売上に含みません）</p>';
+  if (!rows.length) { html += '<p style="color:#888; margin-top:12px;">対象の注文がありません。</p>'; body.innerHTML = html; return; }
+  // 傾向：月別売上
+  const byMonth = {};
+  rows.forEach(function (o) { const d = statsParseDate(o.createdAt); if (d) { const k = statsYm(d); if (!byMonth[k]) byMonth[k] = { value: 0, count: 0 }; byMonth[k].value += Number(o.totalPrice) || 0; byMonth[k].count++; } });
+  const monthRows = Object.keys(byMonth).sort().reverse().slice(0, 24).map(function (k) { return { label: k.replace('-', '/'), value: byMonth[k].value, sub: byMonth[k].count + '台' }; });
+  if (monthRows.length) html += '<h4 style="margin:16px 0 4px;">📈 月別売上（傾向）</h4>' + statsBarsHtml(monthRows);
+  // ランキング：車種別
+  function rankBy(keyFn) {
+    const map = {};
+    rows.forEach(function (o) { const k = keyFn(o); if (!k) return; if (!map[k]) map[k] = { value: 0, count: 0 }; map[k].value += Number(o.totalPrice) || 0; map[k].count++; });
+    return Object.keys(map).map(function (k) { return { label: k, value: map[k].value, sub: map[k].count + '台' }; }).sort(function (a, b) { return b.value - a.value; }).slice(0, 10);
+  }
+  const carRank = rankBy(function (o) { return o.carName; });
+  if (carRank.length) html += '<h4 style="margin:16px 0 4px;">🏆 車種別ランキング（売上）</h4>' + statsBarsHtml(carRank);
+  const gradeRank = rankBy(function (o) { return o.gradeName; });
+  if (gradeRank.length) html += '<h4 style="margin:16px 0 4px;">グレード別（売上）</h4>' + statsBarsHtml(gradeRank);
+  const buyerRank = rankBy(function (o) { return o.buyerName; });
+  if (buyerRank.length) html += '<h4 style="margin:16px 0 4px;">👤 購入者ランキング（リピーター）</h4>' + statsBarsHtml(buyerRank);
+  body.innerHTML = html;
+}
+</script>
 
 <div id="kx-loading-pill"><div class="kx-spinner"></div><span>読み込み中...</span></div>
 <!-- ===== 架空車街 アニメーション層 v2（軽量化・作り直し） ===== -->
@@ -7765,10 +8147,14 @@ html[data-os="default"][data-mode="light"] #kx-lens-frame { background: rgba(0,1
 html[data-os="windows"][data-mode="light"] #kx-lens-frame { background: rgba(0,95,184,0.08); border-bottom-color: #005fb8; }
 html[data-os="android"][data-mode="light"] #kx-lens-frame { background: #97f0ff; }
 html[data-os="ios"][data-mode="light"] #kx-lens-frame { background: rgba(0,122,255,0.15); box-shadow: inset 0 1px 0 rgba(255,255,255,0.8), 0 1px 4px rgba(0,122,255,0.1); }
-/* スライド中、帯の中心にあるボタンの文字は、そのテーマの選択中と同色にする */
-.tab-menu.kx-lens-on .tab-button.kx-on { color: var(--kx-accent) !important; }
-html[data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-on { color: #003544 !important; }
-html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-on { color: #001f26 !important; }
+/* スライド中、帯の中心にあるボタンの文字は、そのテーマの選択中と同色にする。
+   ★ 選択中ボタンには「色を落とす」ルール（html[data-mode] ... .active、詳細度0-5-1〜0-6-1）が
+     あるため、kx-on 側も html[data-mode] 前置＋.active 併記で詳細度を上回らせる。
+     これが弱いと、現在のタブに帯を戻しても文字に色が付かなかった */
+html[data-mode] .tab-menu.kx-lens-on .tab-button.kx-on { color: var(--kx-accent) !important; }
+html[data-mode] .tab-menu.kx-lens-on .tab-button.active.kx-on { color: var(--kx-accent) !important; }
+html[data-mode][data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-on { color: #003544 !important; }
+html[data-mode="light"][data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-on { color: #001f26 !important; }
 @media (max-width: 768px) { .kx-lens-el { display: none; } }
 
 /* --- モバイル：下部バー表示（data-nav="bottombar"） --- */
@@ -8131,7 +8517,16 @@ html[data-os="android"][data-mode="light"] .tab-menu.kx-lens-on .tab-button.kx-o
     if (moved && target) {
       suppressClick = true;
       setTimeout(function () { suppressClick = false; }, 80);
-      window.switchTab(tabIdOf(target.btn));
+      var tid = tabIdOf(target.btn);
+      var cur = document.querySelector('.tab-content.active');
+      if (cur && cur.id === tid) {
+        // ★ 今開いているタブに戻して離した場合：switchTab は同一タブだと
+        //   早期リターンして _kxTabGo を呼ばないため、レンズが解除されず
+        //   帯とグレーの文字が残り続けてしまう。ここで直接レンズを戻す。
+        goToActive(false);
+      } else {
+        window.switchTab(tid);
+      }
     } else {
       goToActive(false);
     }
