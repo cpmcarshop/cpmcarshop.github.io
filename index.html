@@ -4967,8 +4967,13 @@ const enrichedCars = await enrichCarsWithMakerIcons(cars);
     async function loadMakers() {
   const makers = await callGasApi('getMakers');
   let myFollows = [];
+  let myOwnMakerId = '';
   if (window.currentUser) {
-    try { myFollows = await callGasApi('getMyFollows', {}, false) || []; } catch (e) {}
+    try {
+      const mf = await callGasApi('getMyFollows', {}, false);
+      if (Array.isArray(mf)) myFollows = mf;
+      else if (mf) { myFollows = mf.makerIds || []; myOwnMakerId = mf.ownMakerId || ''; }
+    } catch (e) {}
   }
   const grid = document.getElementById('maker-grid');
   grid.innerHTML = (makers || []).map(m => {
@@ -5008,7 +5013,9 @@ return `
           </div>
 
           <button class="btn" style="width:100%; margin-top:5px;">このメーカーの車両を見る</button>
-          <button class="btn ${followed ? 'btn-secondary' : ''}" style="width:100%; margin-top:5px;" data-follow-btn="${esc(m.makerId)}" onclick="event.stopPropagation(); toggleFollowMaker('${esc(m.makerId)}')">${followed ? '✓ フォロー中' : '＋ フォローする'}</button>
+          ${m.makerId === myOwnMakerId
+            ? '<button class="btn btn-secondary" style="width:100%; margin-top:5px;" disabled>自分のメーカー</button>'
+            : `<button class="btn ${followed ? 'btn-secondary' : ''}" style="width:100%; margin-top:5px;" data-follow-btn="${esc(m.makerId)}" onclick="event.stopPropagation(); toggleFollowMaker('${esc(m.makerId)}')">${followed ? '✓ フォロー中' : '＋ フォローする'}</button>`}
         </div>
       </div>
     `;
@@ -7774,7 +7781,7 @@ async function toggleFollowMaker(makerId) {
   var btns = document.querySelectorAll('[data-follow-btn="' + makerId + '"]');
   var isFollowing = btns.length && btns[0].textContent.indexOf('フォロー中') >= 0;
   var res = await callGasApi(isFollowing ? 'unfollowMaker' : 'followMaker', { makerId: makerId }, false);
-  if (!res) { showToast('⚠️ 通信に失敗しました'); return; }
+  if (!res) { showToast('⚠️ ' + (window._lastApiError || '通信に失敗しました')); return; }
   var nowFollowing = !!res.following;
   btns.forEach(function (b) {
     b.textContent = nowFollowing ? '✓ フォロー中' : '＋ フォローする';
@@ -7989,7 +7996,12 @@ async function openMakerAnalytics() {
   const body = document.getElementById('maker-analytics-body');
   body.innerHTML = '<p style="color:#aaa;">読み込み中...</p>';
   const res = await callGasApi('getMakerAnalytics', { uid: window.currentUser.uid }, false);
-  makerAnalyticsOrders = (res && res.orders) ? res.orders : [];
+  if (!res || !res.orders) {
+    makerAnalyticsOrders = null;
+    body.innerHTML = '<p style="color:#e94560;">取得に失敗しました（通信エラー）。時間をおいて、もう一度開いてみてください。</p>';
+    return;
+  }
+  makerAnalyticsOrders = res.orders;
   renderMakerAnalytics();
 }
 function renderMakerAnalytics() {
