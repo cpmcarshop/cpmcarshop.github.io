@@ -2841,6 +2841,7 @@ input[type="file"].cfi-hidden {
         <button onclick="openContact(); closeSupportMenu();">お問い合わせ</button>
         <button onclick="openAnnouncementList(); closeSupportMenu();">お知らせ一覧</button>
         <button onclick="openDesignSettings();">デザイン設定</button>
+        <button onclick="openNotifySettings(); closeSupportMenu();">🔔 通知設定</button>
       </div>
     </div>
     <!-- ★ ここまで -->
@@ -3413,6 +3414,89 @@ input[type="file"].cfi-hidden {
 
       <div style="text-align: right; margin-top: 20px;">
         <button class="btn btn-secondary" onclick="closeModal('design-settings-modal')">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ★★★ 追加: 通知設定モーダル ★★★ -->
+  <div id="notify-settings-modal" class="modal">
+    <div class="modal-content" style="max-width: 480px;">
+      <h3>🔔 通知設定</h3>
+      <p style="color: #aaa; font-size: 0.9rem; margin-bottom: 16px;">
+        新着があると、このブラウザに通知が届きます。サイトを開いていない時でも届きます。
+      </p>
+      <div id="notify-login-required" style="display:none;">
+        <p style="color:#aaa;">通知設定を使うにはログインが必要です。</p>
+      </div>
+      <div id="notify-main">
+        <div style="background: rgba(128,128,128,0.08); border: 1px solid rgba(128,128,128,0.2); border-radius: 10px; padding: 14px;">
+          <div style="font-size: 0.95rem;">このブラウザの通知：<b id="notify-state-text">確認中…</b></div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
+            <button class="btn btn-primary" id="notify-enable-btn" onclick="kxEnablePush()" style="display:none;">通知を有効にする</button>
+            <button class="btn btn-secondary" id="notify-disable-btn" onclick="kxDisablePush()" style="display:none;">このブラウザの通知を止める</button>
+            <button class="btn btn-secondary" id="notify-test-btn" onclick="kxTestPush()" style="display:none;">テスト通知を送る</button>
+          </div>
+          <p id="notify-state-note" class="kx-notify-note" style="margin: 10px 0 0 0;"></p>
+        </div>
+
+        <h4 style="margin: 22px 0 4px 0; font-size: 0.9rem; opacity: 0.7;">受け取る通知の種類</h4>
+
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">🚗 新車</div>
+            <div class="kx-notify-desc">フォロー中メーカーが新車を登録した時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="follow_car" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">🔔 販売状態の変更</div>
+            <div class="kx-notify-desc">フォロー中メーカーの車の販売ステータスが変わった時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="follow_status" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">🪙 クーポン</div>
+            <div class="kx-notify-desc">フォロー中メーカーがクーポンを発行した時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="follow_coupon" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">🎉 納車連絡</div>
+            <div class="kx-notify-desc">注文した車が「納車可能です」になった時と、納車が完了した時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="delivery" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">🛎 注文関連</div>
+            <div class="kx-notify-desc">新しい注文が入った時（メーカー向け）と、注文がキャンセルされた時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="order" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">💬 取引ボード</div>
+            <div class="kx-notify-desc">取引ボードに新しいメッセージが届いた時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="dealboard" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">📢 お知らせ</div>
+            <div class="kx-notify-desc">全体お知らせと、自分宛てのお知らせが届いた時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="announce" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+
+        <p class="kx-notify-note" style="margin-top: 14px;">
+          種類の設定はアカウントに保存され、ログインしている全端末に適用されます。「有効にする／止める」はこのブラウザだけの設定です。
+        </p>
+      </div>
+      <div style="text-align: right; margin-top: 20px;">
+        <button class="btn btn-secondary" onclick="closeModal('notify-settings-modal')">閉じる</button>
       </div>
     </div>
   </div>
@@ -8766,6 +8850,188 @@ img.kx-img-wait { opacity: 0; }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
+})();
+</script>
+<style>
+.kx-notify-row { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid rgba(128,128,128,0.18); }
+.kx-notify-info { flex: 1; min-width: 0; }
+.kx-notify-title { font-weight: 600; font-size: 0.95rem; }
+.kx-notify-desc { font-size: 0.8rem; opacity: 0.65; margin-top: 2px; line-height: 1.45; }
+.kx-notify-note { font-size: 0.8rem; opacity: 0.65; line-height: 1.55; }
+.kx-switch { position: relative; width: 48px; height: 28px; flex: none; }
+.kx-switch input { opacity: 0; width: 0; height: 0; }
+.kx-switch .kx-slider { position: absolute; inset: 0; border-radius: 999px; background: rgba(128,128,128,0.4); transition: 0.2s; cursor: pointer; }
+.kx-switch .kx-slider:before { content: ''; position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #fff; top: 3px; left: 3px; transition: 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.35); }
+.kx-switch input:checked + .kx-slider { background: #0aa5c4; }
+.kx-switch input:checked + .kx-slider:before { transform: translateX(20px); }
+</style>
+<script>
+/* ================= ブラウザ通知（Web Push） ================= */
+(function () {
+  var kxPushConfigCache = null;
+  var kxSyncedUid = null;
+
+  function kxPushSupported() {
+    return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window) && window.isSecureContext;
+  }
+  function kxB64ToBytes(s) {
+    var str = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (str.length % 4) str += '=';
+    var bin = atob(str);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function kxGetPushConfig() {
+    if (kxPushConfigCache) return kxPushConfigCache;
+    var r = await callGasApi('getPushConfig', {}, false);
+    if (r && r.publicKey) kxPushConfigCache = r;
+    return kxPushConfigCache;
+  }
+  async function kxSyncSubscription(sub) {
+    var r = await callGasApi('subscribePush', { subscription: sub.toJSON(), ua: navigator.userAgent }, false);
+    return !!r;
+  }
+
+  window.openNotifySettings = function () {
+    var m = document.getElementById('notify-settings-modal');
+    if (!m) return;
+    m.style.display = 'flex';
+    var logged = !!window.currentUser;
+    document.getElementById('notify-login-required').style.display = logged ? 'none' : 'block';
+    document.getElementById('notify-main').style.display = logged ? 'block' : 'none';
+    if (logged) { kxLoadNotifySettings(); kxRefreshNotifyState(); }
+  };
+
+  async function kxRefreshNotifyState() {
+    var text = document.getElementById('notify-state-text');
+    if (!text) return;
+    var enableBtn = document.getElementById('notify-enable-btn');
+    var disableBtn = document.getElementById('notify-disable-btn');
+    var testBtn = document.getElementById('notify-test-btn');
+    var note = document.getElementById('notify-state-note');
+    function show(enable, disable, test) {
+      enableBtn.style.display = enable ? '' : 'none';
+      disableBtn.style.display = disable ? '' : 'none';
+      testBtn.style.display = test ? '' : 'none';
+    }
+    if (!kxPushSupported()) {
+      text.textContent = 'このブラウザは未対応です';
+      note.textContent = 'iPhoneのSafariでは、「ホーム画面に追加」したアプリとして開いた場合に通知が使えます。';
+      show(false, false, false);
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      text.textContent = 'ブロックされています';
+      note.textContent = 'ブラウザのサイト設定で通知がブロックされています。アドレスバーの鍵アイコン（サイト情報）から通知を「許可」に変えてください。';
+      show(false, false, false);
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      try {
+        var reg = await navigator.serviceWorker.ready;
+        var sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          text.textContent = '有効です（このブラウザに届きます）';
+          note.textContent = '';
+          show(false, true, true);
+          return;
+        }
+      } catch (e) {}
+      text.textContent = '許可済み（未登録）';
+      note.textContent = '「通知を有効にする」を押すと、このブラウザに通知が届くようになります。';
+      show(true, false, false);
+      return;
+    }
+    text.textContent = '未設定';
+    note.textContent = '「通知を有効にする」を押すと、通知の許可を求める表示が出ます。';
+    show(true, false, false);
+  }
+
+  window.kxEnablePush = async function () {
+    if (!kxPushSupported()) { showToast('このブラウザは通知に対応していません'); return; }
+    if (!window.currentUser) { showToast('ログインが必要です'); return; }
+    try {
+      var perm = await Notification.requestPermission();
+      if (perm !== 'granted') { showToast('通知が許可されませんでした'); kxRefreshNotifyState(); return; }
+      var reg = await navigator.serviceWorker.ready;
+      var cfg = await kxGetPushConfig();
+      if (!cfg || !cfg.publicKey) { showToast('通知の準備ができていません（サーバー側の対応待ちです）'); kxRefreshNotifyState(); return; }
+      var sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: kxB64ToBytes(cfg.publicKey) });
+      var ok = await kxSyncSubscription(sub);
+      if (!ok) { showToast(window._lastApiError || '通知の登録に失敗しました'); kxRefreshNotifyState(); return; }
+      try { localStorage.removeItem('kx-push-disabled'); } catch (e) {}
+      kxSyncedUid = window.currentUser.uid;
+      showToast('通知を有効にしました');
+    } catch (e) {
+      showToast('通知を有効にできませんでした');
+    }
+    kxRefreshNotifyState();
+  };
+
+  window.kxDisablePush = async function () {
+    try {
+      var reg = await navigator.serviceWorker.ready;
+      var sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await callGasApi('unsubscribePush', { endpoint: sub.endpoint }, false);
+        await sub.unsubscribe();
+      }
+      try { localStorage.setItem('kx-push-disabled', '1'); } catch (e) {}
+      showToast('このブラウザの通知を止めました');
+    } catch (e) {
+      showToast('通知を止められませんでした');
+    }
+    kxRefreshNotifyState();
+  };
+
+  window.kxTestPush = async function () {
+    var r = await callGasApi('sendTestPush', {}, false);
+    if (r) showToast('テスト通知を送りました');
+    else showToast(window._lastApiError || 'テスト通知に失敗しました');
+  };
+
+  function kxRenderNotifySettings(settings) {
+    document.querySelectorAll('[data-kx-notify]').forEach(function (el) {
+      el.checked = settings[el.getAttribute('data-kx-notify')] !== false;
+    });
+  }
+  async function kxLoadNotifySettings() {
+    var r = await callGasApi('getNotifySettings', {}, false);
+    if (r && r.settings) kxRenderNotifySettings(r.settings);
+  }
+  window.kxSaveNotifySettings = async function () {
+    var s = {};
+    document.querySelectorAll('[data-kx-notify]').forEach(function (el) {
+      s[el.getAttribute('data-kx-notify')] = el.checked;
+    });
+    var r = await callGasApi('saveNotifySettings', { settings: s }, false);
+    if (r) showToast('通知設定を保存しました');
+    else showToast(window._lastApiError || '通知設定の保存に失敗しました');
+  };
+
+  // Service Worker 登録（https の時だけ）
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  }
+
+  // ログイン後、許可済みなら購読をサーバーへ同期する（端末側の購読が変わっている場合の保険）
+  setInterval(async function () {
+    try {
+      if (!window.currentUser || !kxPushSupported() || Notification.permission !== 'granted') return;
+      if (kxSyncedUid === window.currentUser.uid) return;
+      try { if (localStorage.getItem('kx-push-disabled') === '1') { kxSyncedUid = window.currentUser.uid; return; } } catch (e) {}
+      var reg = await navigator.serviceWorker.ready;
+      var sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        var ok = await kxSyncSubscription(sub);
+        if (ok) kxSyncedUid = window.currentUser.uid;
+      } else {
+        kxSyncedUid = window.currentUser.uid;
+      }
+    } catch (e) {}
+  }, 4000);
 })();
 </script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d8505261ff95422ebc697a499779eea9"}'></script><!-- End Cloudflare Web Analytics -->
