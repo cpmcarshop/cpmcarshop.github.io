@@ -2939,6 +2939,12 @@ input[type="file"].cfi-hidden {
     <!-- 5. マイページ・店舗管理タブ -->
     <main id="mypage" class="tab-content">
       <hr style="border-color: #333; margin: 20px 0;">
+<div id="my-favorites-section">
+  <h3>⭐ お気に入り</h3>
+  <div id="my-favorites-grid" class="card-grid"></div>
+  <p id="my-favorites-empty" style="color:#888;">お気に入りはまだありません。車両カードの 🤍 から追加できます。値下げ・販売再開の時にお知らせが届きます。</p>
+</div>
+<hr style="border-color: #333; margin: 20px 0;">
 <div id="my-orders-section">
   <h3>📋 自分の注文ステータス</h3>
   <button class="btn" onclick="showMyOrders()">注文履歴を表示</button>
@@ -3259,6 +3265,32 @@ input[type="file"].cfi-hidden {
   </div>
 </div>
 
+  <!-- キャンセル申請用モーダル（購入者→メーカー） -->
+<div id="cancel-request-modal" class="modal">
+  <div class="modal-content" style="max-width: 450px;">
+    <h3>キャンセルをリクエストしますか？</h3>
+    <p style="color:#aaa;">メーカーに申請が届き、承諾されると注文・取引履歴が削除されます。却下された場合は注文がそのまま継続されます。</p>
+    <div class="form-group">
+      <label>キャンセル理由（必須）</label>
+      <select id="cancel-request-reason">
+        <option value="">選択してください</option>
+        <option value="予算の都合のため">予算の都合のため</option>
+        <option value="気が変わったため">気が変わったため</option>
+        <option value="注文内容を間違えたため">注文内容を間違えたため</option>
+        <option value="他で購入したため">他で購入したため</option>
+        <option value="メーカーと連絡が取れないため">メーカーと連絡が取れないため</option>
+        <option value="その他">その他（下の詳細に記入）</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>詳細（任意／「その他」の場合は必須）</label>
+      <textarea id="cancel-request-detail" rows="3" placeholder="メーカーに通知される内容です"></textarea>
+    </div>
+    <button class="btn btn-danger" onclick="kxSubmitCancelRequest()" style="width:100%; margin-bottom:8px;">メーカーにキャンセルを申請する</button>
+    <button class="btn btn-secondary" onclick="closeModal('cancel-request-modal')" style="width:100%;">やめる</button>
+  </div>
+</div>
+
   <!-- Twitter DM 送信用モーダル -->
 <div id="twitter-dm-modal" class="modal">
   <div class="modal-content">
@@ -3482,6 +3514,13 @@ input[type="file"].cfi-hidden {
             <div class="kx-notify-desc">取引ボードに新しいメッセージが届いた時</div>
           </div>
           <label class="kx-switch"><input type="checkbox" data-kx-notify="dealboard" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
+        </div>
+        <div class="kx-notify-row">
+          <div class="kx-notify-info">
+            <div class="kx-notify-title">⭐ お気に入り</div>
+            <div class="kx-notify-desc">お気に入りの車が値下げ・販売再開された時</div>
+          </div>
+          <label class="kx-switch"><input type="checkbox" data-kx-notify="favorite" onchange="kxSaveNotifySettings()"><span class="kx-slider"></span></label>
         </div>
         <div class="kx-notify-row">
           <div class="kx-notify-info">
@@ -3752,6 +3791,30 @@ document.addEventListener('click', function (e) {
       e.stopPropagation();
       toggleFollowMaker(el.dataset.makerId);
       break;
+    case 'toggle-favorite':
+      e.stopPropagation();
+      kxToggleFavorite(el.dataset.carId);
+      break;
+    case 'share-x':
+      e.stopPropagation();
+      kxShareOnX(el.dataset.carId, el.dataset.carName, el.dataset.makerName, el.dataset.priceRange);
+      break;
+    case 'request-cancel':
+      e.stopPropagation();
+      kxOpenCancelRequestModal(el.dataset.orderId);
+      break;
+    case 'withdraw-cancel':
+      e.stopPropagation();
+      kxWithdrawCancelRequest(el.dataset.orderId);
+      break;
+    case 'approve-cancel':
+      e.stopPropagation();
+      kxRespondCancelRequest(el.dataset.orderId, true);
+      break;
+    case 'reject-cancel':
+      e.stopPropagation();
+      kxRespondCancelRequest(el.dataset.orderId, false);
+      break;
     // 追加が必要なものはここに追記
   }
 });
@@ -3940,6 +4003,8 @@ async function showMyOrders() {
               data-action="open-deal-board"
               data-order-id="${esc(o.orderId)}">📋 取引ボード${o.status === '納車完了' ? '（完了）' : ''}</button>
       ${o.status !== 'キャンセル' ? `<br><button class="btn btn-secondary" style="margin-top:5px;" data-action="open-order-status" data-role="buyer" data-order-id="${esc(o.orderId)}">📦 注文状況を確認</button>` : ''}
+      ${o.status === '注文済' && o.cancelRequest && o.cancelRequest.status === '申請中' ? `<br><span style="color:#ffd43b;">⏳ キャンセル申請中（メーカーの回答待ち）</span> <button class="btn btn-secondary" style="margin-top:5px;" data-action="withdraw-cancel" data-order-id="${esc(o.orderId)}">申請を取り下げる</button>` : ''}
+      ${o.status === '注文済' && !(o.cancelRequest && o.cancelRequest.status === '申請中') ? `${o.cancelRequest && o.cancelRequest.status === '拒否' ? '<br><span style="color:#ff6b6b;">キャンセル申請は却下されました</span>' : ''}<br><button class="btn btn-danger" style="margin-top:5px;" data-action="request-cancel" data-order-id="${esc(o.orderId)}">キャンセルをリクエスト</button>` : ''}
       </div>
     `;
   }).join('');
@@ -4046,8 +4111,8 @@ const ACTION_THROTTLE_MS = {
   'updateDealBoardBadge': 0,      // 内部で使わないので実質無関係
   'getDealBoardUnreadCount': 2000,
   'markDealBoardRead': 1500,
-  'getUserOrders': 1000,
-  'getMakerOrders': 1000,
+  'getUserOrders': 0,   // ★ 2026-12-10: キャンセル申請直後の再取得を止めないため無効化
+  'getMakerOrders': 0,
   'getDealBoard': 500,
   'getDealBoardSince': 3000
 };
@@ -4060,7 +4125,10 @@ async function callGasApi(action, payload = {}, showLoadingFlag = true, forceRef
     const elapsed = Date.now() - _lastCallTime[action];
     if (elapsed < throttle) {
       console.log(`⏱ スロットル: ${action} (あと${throttle - elapsed}ms)`);
-      return null;   // 直前とほぼ同時実行はスキップ
+      // ★ 2026-12-10: nullを返すと「取得に失敗しました」表示になるため、直近キャッシュがあればそれを返す
+      const ck = action + JSON.stringify(payload);
+      if (apiCache[ck]) return apiCache[ck].data;
+      return null;
     }
   }
   _lastCallTime[action] = Date.now();
@@ -4070,7 +4138,12 @@ async function callGasApi(action, payload = {}, showLoadingFlag = true, forceRef
 
   const NO_CACHE_ACTIONS = [
     'registerUser', 'getUserAnnouncements', 'getMakerByUid', 'getMyCoupons',
-    'getDealBoardUnreadCount', 'getDealBoard', 'getDealBoardSince'
+    'getDealBoardUnreadCount', 'getDealBoard', 'getDealBoardSince',
+    // ★ 2026-12-10: 状態が変わる系・鮮度が要る系はキャッシュしない
+    //   （お気に入りやキャンセル申請の直後に古い一覧が返る問題の対策）
+    'getUserOrders', 'getMakerOrders', 'getMyFavorites', 'toggleFavorite',
+    'requestCancelOrder', 'respondCancelRequest', 'withdrawCancelRequest',
+    'deleteMaker', 'markAllAnnouncementsRead', 'getAnnouncementHistory'
   ];
   const skipCache = forceRefresh || NO_CACHE_ACTIONS.includes(action);
 
@@ -4589,6 +4662,14 @@ async function handleEmailAuth(type) {
   const isGoogle = window.currentUser.providerData.some(p => p.providerId === 'google.com');
   document.getElementById('password-change-area').style.display = isGoogle ? 'none' : 'block';
   document.getElementById('account-modal').style.display = 'flex';
+  // ★ メーカー登録がある場合だけ廃業ボタンを出す
+  const makerArea = document.getElementById('maker-delete-area');
+  if (makerArea) {
+    makerArea.style.display = 'none';
+    callGasApi('getMakerByUid', { uid: window.currentUser.uid }, false).then(m => {
+      if (m && m.makerId) makerArea.style.display = 'block';
+    }).catch(() => {});
+  }
 }
 
     /**
@@ -5184,6 +5265,11 @@ ${showRank ? `<p style="font-size:0.9rem; color:#ffd700;">販売台数: ${esc(c.
           data-action="open-car-detail"
           data-car-id="${esc(c.carId)}">詳細・購入</button>
   <button class="btn btn-secondary" style="flex:0 0 40px; font-size:0.8rem; padding:8px 0;"
+          data-action="toggle-favorite"
+          data-fav-btn="${esc(c.carId)}"
+          data-car-id="${esc(c.carId)}"
+          title="お気に入り">🤍</button>
+  <button class="btn btn-secondary" style="flex:0 0 40px; font-size:0.8rem; padding:8px 0;"
           data-action="share-car"
           data-car-id="${esc(c.carId)}"
           data-car-name="${esc(c.carName)}">📤</button>
@@ -5340,6 +5426,18 @@ async function openCarDetail(carId, push = true) {
     <span style="font-size:0.9rem; color:${car.status === '販売中' ? '#4caf50' : car.status === '受注停止' ? '#ff9800' : '#f44336'}; font-weight:bold;">
       ${esc(car.status)}
     </span>
+    <button class="btn btn-secondary"
+            data-action="toggle-favorite"
+            data-fav-btn="${esc(car.carId)}"
+            data-car-id="${esc(car.carId)}"
+            style="font-size:0.85rem; padding:6px 14px;">🤍 お気に入り</button>
+    <button class="btn btn-secondary"
+            data-action="share-x"
+            data-car-id="${esc(car.carId)}"
+            data-car-name="${esc(car.carName)}"
+            data-maker-name="${esc(car.maker ? car.maker.makerName : '')}"
+            data-price-range="${esc(car.priceRange || '')}"
+            style="font-size:0.85rem; padding:6px 14px;">𝕏 で共有</button>
     <button class="btn btn-secondary"
             data-action="share-car"
             data-car-id="${esc(car.carId)}"
@@ -5811,6 +5909,7 @@ async function loadMypageData() {
       合計金額: ${Number(o.totalPrice).toLocaleString()} CR | ステータス: <strong>${esc(o.status)}</strong>
       ${o.status === '注文済' ? `<br><button class="btn" style="margin-top:5px;" data-action="confirm-delivery" data-order-id="${esc(o.orderId)}">納車完了として処理する</button>` : ''}
       ${o.status === '注文済' ? `<br><button class="btn btn-danger" style="margin-top:5px;" data-action="cancel-order" data-order-id="${esc(o.orderId)}">❌ 注文をキャンセル</button>` : ''}
+      ${o.cancelRequest && o.cancelRequest.status === '申請中' ? `<div style="margin-top:8px; padding:10px; border:1px solid #ffd43b; border-radius:6px; background:rgba(255,212,59,0.08);">⏳ <strong>キャンセル申請が届いています</strong><br>理由: ${esc(o.cancelRequest.reason)}${o.cancelRequest.reasonDetail ? '（' + esc(o.cancelRequest.reasonDetail) + '）' : ''}<br><button class="btn btn-danger" style="margin-top:6px;" data-action="approve-cancel" data-order-id="${esc(o.orderId)}">承諾して注文を削除</button> <button class="btn btn-secondary" style="margin-top:6px;" data-action="reject-cancel" data-order-id="${esc(o.orderId)}">却下する</button></div>` : ''}
       ${o.status === 'キャンセル' && o.cancelReason ? `<br><span style="color:#ff6b6b;">キャンセル理由: ${esc(o.cancelReason)}</span>` : ''}
       ${o.status === '納車完了' ? `<br><button class="btn btn-danger" style="margin-top:5px;" data-action="delete-order" data-order-id="${esc(o.orderId)}">🗑 削除</button>` : ''}
 <br><button class="btn btn-secondary" style="margin-top:5px;" data-action="open-deal-board" data-order-id="${esc(o.orderId)}">📋 取引ボード${o.status === '納車完了' ? '（完了）' : ''}</button>
@@ -6858,6 +6957,7 @@ function addOptionForm(data = {}) {
       document.getElementById('option-container').innerHTML = '';
       addGradeForm(); addColorForm(); addOptionForm();
       document.getElementById('car-modal').style.display = 'flex';
+      if (window.kxRestoreCarDraft) window.kxRestoreCarDraft();
     }
 
     async function editCar(carId) {
@@ -7000,6 +7100,7 @@ img4Base64: await getImageBase64(document.getElementById('c-img4')),
 
       const res = await callGasApi('saveCar', payload);
       if (res) {
+        if (window.kxClearCarDraft) window.kxClearCarDraft();
         alert(res.message);
         closeModal('car-modal');
         loadMypageData();
@@ -7627,6 +7728,12 @@ window._bannedCheckInProgress = true;
 
     <hr style="border-color:#333;">
 
+    <!-- メーカー廃業（メーカー登録がある場合のみ表示） -->
+    <div id="maker-delete-area" style="display:none;">
+      <button class="btn btn-danger" onclick="kxDeleteMaker()" style="width:100%; margin-bottom:10px;">🏭 メーカーを廃業する</button>
+      <p style="color:#aaa; font-size:0.8rem; margin:-4px 0 10px;">アカウントは残ります。車両・注文・取引履歴・統計はすべて削除されます。</p>
+    </div>
+
     <!-- アカウント削除 -->
     <button class="btn btn-danger" onclick="deleteAccount()" style="width:100%; margin-bottom:10px;">🗑 アカウントを削除</button>
 
@@ -7675,7 +7782,10 @@ window._bannedCheckInProgress = true;
 <!-- ===== お知らせ一覧モーダル ===== -->
 <div id="announcement-list-modal" class="modal">
   <div class="modal-content" style="max-width: 560px;">
-    <h3>📢 お知らせ一覧</h3>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+      <h3 style="margin:0;">📢 お知らせ一覧</h3>
+      <button class="btn btn-secondary" onclick="kxMarkAllAnnouncementsRead()" style="font-size:0.85rem; padding:6px 14px;">✓ すべて既読にする</button>
+    </div>
     <div id="announcement-list" style="margin: 15px 0; max-height: 60vh; overflow-y: auto;"></div>
     <div style="text-align: right;">
       <button class="btn btn-secondary" onclick="closeModal('announcement-list-modal')">閉じる</button>
@@ -9032,6 +9142,208 @@ img.kx-img-wait { opacity: 0; }
       }
     } catch (e) {}
   }, 4000);
+})();
+</script>
+<script>
+// ============================================================
+// 2026-12-10 追加レイヤー：メーカー廃業／キャンセルリクエスト／
+// お気に入り／お知らせ全件既読／X共有／出品フォーム下書き自動保存
+// ============================================================
+(function () {
+  function kxApiError() {
+    var e = window._lastApiError || '';
+    if (e.indexOf('未定義のアクション') >= 0) return 'サーバー側の対応待ちです。運営のアップデート後に使えるようになります。';
+    return e || '通信エラーが発生しました。';
+  }
+
+  // ===== メーカー廃業 =====
+  window.kxDeleteMaker = async function () {
+    if (!window.currentUser) return;
+    if (!confirm('メーカーを廃業しますか？\n\n車両・注文・取引ボード・売上統計など、メーカーに関するデータはすべて削除され、元に戻せません。\n（アカウント自体は残ります）')) return;
+    if (!confirm('本当に廃業しますか？ 購入者の購入履歴からもこのメーカーの注文が消えます。')) return;
+    var res = await callGasApi('deleteMaker', {});
+    if (res) {
+      alert(res.message);
+      closeModal('account-modal');
+      if (typeof loadMypageData === 'function') loadMypageData();
+      if (typeof loadMakers === 'function') loadMakers();
+    } else {
+      alert(kxApiError());
+    }
+  };
+
+  // ===== キャンセルリクエスト =====
+  var kxCancelRequestOrderId = null;
+  window.kxOpenCancelRequestModal = function (orderId) {
+    kxCancelRequestOrderId = orderId;
+    document.getElementById('cancel-request-reason').value = '';
+    document.getElementById('cancel-request-detail').value = '';
+    document.getElementById('cancel-request-modal').style.display = 'flex';
+  };
+  window.kxSubmitCancelRequest = async function () {
+    var reason = document.getElementById('cancel-request-reason').value;
+    var detail = document.getElementById('cancel-request-detail').value.trim();
+    if (!reason) return alert('キャンセル理由を選択してください。');
+    if (reason === 'その他' && !detail) return alert('「その他」の場合は詳細を入力してください。');
+    var res = await callGasApi('requestCancelOrder', { orderId: kxCancelRequestOrderId, reason: reason, reasonDetail: detail });
+    if (res) {
+      alert(res.message);
+      closeModal('cancel-request-modal');
+      if (typeof showMyOrders === 'function') showMyOrders();
+    } else {
+      alert(kxApiError());
+    }
+  };
+  window.kxWithdrawCancelRequest = async function (orderId) {
+    if (!confirm('キャンセル申請を取り下げますか？')) return;
+    var res = await callGasApi('withdrawCancelRequest', { orderId: orderId });
+    if (res) {
+      showToast(res.message);
+      if (typeof showMyOrders === 'function') showMyOrders();
+    } else {
+      alert(kxApiError());
+    }
+  };
+  window.kxRespondCancelRequest = async function (orderId, approve) {
+    var msg = approve
+      ? 'キャンセルを承諾しますか？\n注文・取引ボード・売上統計からこの注文がすべて削除され、元に戻せません。'
+      : 'キャンセル申請を却下しますか？\n購入者に却下の通知が届き、注文はそのまま継続されます。';
+    if (!confirm(msg)) return;
+    var res = await callGasApi('respondCancelRequest', { orderId: orderId, approve: approve });
+    if (res) {
+      alert(res.message);
+      if (typeof loadMypageData === 'function') loadMypageData();
+    } else {
+      alert(kxApiError());
+    }
+  };
+
+  // ===== お気に入り =====
+  var kxFavoriteIds = new Set();
+  var kxFavoritesLoadedFor = '';
+  function kxRefreshFavoriteButtons() {
+    document.querySelectorAll('[data-fav-btn]').forEach(function (btn) {
+      var fav = kxFavoriteIds.has(btn.getAttribute('data-fav-btn'));
+      var inDetail = btn.textContent.indexOf('お気に入り') >= 0;
+      var want = fav ? (inDetail ? '❤️ お気に入り中' : '❤️') : (inDetail ? '🤍 お気に入り' : '🤍');
+      if (btn.textContent !== want) btn.textContent = want; // 同値代入でMutationObserverが無限ループしないように
+    });
+  }
+  async function kxLoadFavorites() {
+    if (!window.currentUser) return;
+    var res = await callGasApi('getMyFavorites', {}, false);
+    if (!res) return; // サーバー未対応時は静かに諦める
+    kxFavoriteIds = new Set(res.carIds || []);
+    kxFavoritesLoadedFor = window.currentUser.uid;
+    kxRefreshFavoriteButtons();
+    var grid = document.getElementById('my-favorites-grid');
+    var empty = document.getElementById('my-favorites-empty');
+    if (grid && typeof renderCarGrid === 'function') {
+      if (res.cars && res.cars.length) {
+        renderCarGrid('my-favorites-grid', res.cars, false);
+        if (empty) empty.style.display = 'none';
+        kxRefreshFavoriteButtons();
+      } else {
+        grid.innerHTML = '';
+        if (empty) empty.style.display = '';
+      }
+    }
+  }
+  window.kxToggleFavorite = async function (carId) {
+    if (!window.currentUser) { alert('お気に入りを使うにはログインしてください。'); return; }
+    var res = await callGasApi('toggleFavorite', { carId: carId }, false);
+    if (!res) { alert(kxApiError()); return; }
+    if (res.favorited) kxFavoriteIds.add(carId); else kxFavoriteIds.delete(carId);
+    kxRefreshFavoriteButtons();
+    showToast(res.favorited ? '❤️ お気に入りに追加しました' : 'お気に入りから外しました');
+    kxLoadFavorites();
+  };
+  // ログインしたらお気に入りを読み込む（ユーザー切替にも追従）
+  setInterval(function () {
+    var uid = window.currentUser ? window.currentUser.uid : '';
+    if (uid && uid !== kxFavoritesLoadedFor) kxLoadFavorites();
+    if (!uid && kxFavoritesLoadedFor) { kxFavoritesLoadedFor = ''; kxFavoriteIds = new Set(); kxRefreshFavoriteButtons(); }
+  }, 3000);
+  // カード再描画後にもハート表示を合わせる
+  new MutationObserver(function () { kxRefreshFavoriteButtons(); })
+    .observe(document.body, { childList: true, subtree: true });
+
+  // ===== お知らせ全件既読 =====
+  window.kxMarkAllAnnouncementsRead = async function () {
+    if (!window.currentUser) { alert('ログインが必要です。'); return; }
+    var res = await callGasApi('markAllAnnouncementsRead', {}, false);
+    if (!res) { alert(kxApiError()); return; }
+    showToast('✓ ' + res.message);
+    if (typeof openAnnouncementList === 'function') openAnnouncementList();
+  };
+
+  // ===== Xで共有 =====
+  window.kxShareOnX = function (carId, carName, makerName, priceRange) {
+    var url = window.location.origin + window.location.pathname + '?car=' + carId;
+    var text = '【架空車街】' + (makerName ? makerName + ' ' : '') + carName + (priceRange ? '（' + priceRange + '）' : '') + ' #架空車街 #架空車';
+    window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent(url), '_blank');
+  };
+
+  // ===== 出品フォーム下書き自動保存（新規出品のみ） =====
+  var DRAFT_KEY = 'kx-car-draft';
+  var DRAFT_FIELDS = ['c-name', 'c-genre', 'c-production', 'c-status', 'c-desc', 'c-price-range', 'c-contact-detail', 'c-link'];
+  function kxCollectDraft() {
+    var d = { fields: {}, grades: [], colors: [], options: [] };
+    DRAFT_FIELDS.forEach(function (id) { var el = document.getElementById(id); if (el) d.fields[id] = el.value; });
+    document.querySelectorAll('.grade-item').forEach(function (el) {
+      d.grades.push({ gradeName: el.querySelector('.g-name').value, price: el.querySelector('.g-price').value, description: el.querySelector('.g-desc').value });
+    });
+    document.querySelectorAll('.color-item').forEach(function (el) {
+      d.colors.push({ colorName: el.querySelector('.cl-name').value, price: el.querySelector('.cl-price').value });
+    });
+    document.querySelectorAll('.option-item').forEach(function (el) {
+      d.options.push({ optionName: el.querySelector('.op-name').value, price: el.querySelector('.op-price').value, description: el.querySelector('.op-desc').value });
+    });
+    return d;
+  }
+  function kxDraftHasContent(d) {
+    if (d.fields['c-name'] || d.fields['c-desc'] || d.fields['c-price-range'] || d.fields['c-link']) return true;
+    return d.grades.concat(d.colors, d.options).some(function (x) { return (x.gradeName || x.colorName || x.optionName || x.price); });
+  }
+  document.addEventListener('input', function (e) {
+    var modal = document.getElementById('car-modal');
+    if (!modal || modal.style.display === 'none' || !modal.contains(e.target)) return;
+    var idEl = document.getElementById('c-id');
+    if (idEl && idEl.value) return; // 編集時は下書き保存しない
+    try {
+      var d = kxCollectDraft();
+      if (kxDraftHasContent(d)) localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch (err) {}
+  });
+  window.kxRestoreCarDraft = function () {
+    var raw = null;
+    try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) {}
+    if (!raw) return;
+    var d;
+    try { d = JSON.parse(raw); } catch (e) { return; }
+    if (!d || !kxDraftHasContent(d)) return;
+    DRAFT_FIELDS.forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el && d.fields[id] !== undefined) el.value = d.fields[id];
+    });
+    if (d.grades && d.grades.length) {
+      document.getElementById('grade-container').innerHTML = '';
+      d.grades.forEach(function (g) { addGradeForm(g); });
+    }
+    if (d.colors && d.colors.length) {
+      document.getElementById('color-container').innerHTML = '';
+      d.colors.forEach(function (c) { addColorForm(c); });
+    }
+    if (d.options && d.options.length) {
+      document.getElementById('option-container').innerHTML = '';
+      d.options.forEach(function (o) { addOptionForm(o); });
+    }
+    showToast('📝 下書きを復元しました');
+  };
+  window.kxClearCarDraft = function () {
+    try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+  };
 })();
 </script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d8505261ff95422ebc697a499779eea9"}'></script><!-- End Cloudflare Web Analytics -->
