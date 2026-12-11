@@ -1350,7 +1350,7 @@ header h1 { margin: 0; font-size: 1.6rem; color: #fff; letter-spacing: 2px; }
   left: 0;
   width: 100%;
   z-index: 1000;
-  transition: transform 0.3s ease; /* 滑らかなアニメーション */
+  transition: transform 0.25s ease; /* 滑らかなアニメーション */
   background: var(--bg-color);      /* 背景色を設定（透過防止） */
 }
 
@@ -7493,32 +7493,44 @@ window._bannedCheckInProgress = true;
     console.log('📏 ヘッダー高さ:', headerHeight, 'px');
   }
 
-  // スクロール検知用
+  // スクロール検知用（よくある追従ヘッダー方式）
+  // 下にスクロールしたら一時的に隠し、上にスクロールしたら戻す。
+  // 1フレームの移動量ではなく「同じ方向への累積」で判定するので、
+  // ゆっくりしたスクロールでも反応する。
   let lastScrollY = window.scrollY;
   let ticking = false;
-  const SCROLL_THRESHOLD = 30; // このpx数以上スクロールしたら反応
+  let accum = 0; // 同じ方向への累積移動量
+  const SCROLL_THRESHOLD = 10; // このpx数ぶん同じ方向に動いたら反応
 
   function toggleHeaderByDirection() {
     const currentScrollY = window.scrollY;
     const delta = currentScrollY - lastScrollY;
+    lastScrollY = currentScrollY;
 
-    // ★★★ 追加：ページ最上部に到達したら必ず表示 ★★★
+    // ページ最上部では必ず表示
     if (currentScrollY <= 10) {
       wrapper.classList.remove('hidden');
-      lastScrollY = currentScrollY;
+      accum = 0;
       return;
     }
-
-    // 閾値を超えた場合のみ方向を判定
-    if (delta > SCROLL_THRESHOLD) {
-      // 下にスクロール → ヘッダーを隠す
-      wrapper.classList.add('hidden');
-    } else if (delta < -SCROLL_THRESHOLD) {
-      // 上にスクロール → ヘッダーを表示
-      wrapper.classList.remove('hidden');
+    // タブ切り替え直後など、プログラム側のスクロール移動では反応しない
+    if (window._kxHeaderSuppressUntil && Date.now() < window._kxHeaderSuppressUntil) {
+      accum = 0;
+      return;
     }
+    // 方向が変わったら累積をリセット
+    if ((delta > 0 && accum < 0) || (delta < 0 && accum > 0)) accum = 0;
+    accum += delta;
 
-    lastScrollY = currentScrollY;
+    if (accum > SCROLL_THRESHOLD && currentScrollY > 80) {
+      // 下にスクロール → 一時的に隠す
+      wrapper.classList.add('hidden');
+      accum = 0;
+    } else if (accum < -SCROLL_THRESHOLD) {
+      // 上にスクロール → 表示に戻す
+      wrapper.classList.remove('hidden');
+      accum = 0;
+    }
   }
   // スクロールイベント（requestAnimationFrameで最適化）
   window.addEventListener('scroll', function() {
@@ -8428,13 +8440,11 @@ html[data-mode="light"][data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-o
   .tab-content { touch-action: pan-y; }
 }
 
-/* --- タブ切り替え中はヘッダーの表示状態を固定する（JS側で付け外し） ---
-   中身の高さが変わってスクロール位置が丸め込まれると、本体のスクロール連動で
-   ヘッダー（ログインボタン含む）がスライドしてしまうのを防ぐ。
+/* --- タブ切り替え時はヘッダーを常に出す（JS側で hidden を外す） ---
+   ヘッダーはスクロール中だけ一時的に隠すものなので、切り替え先の
+   スクロール位置で閉じたりしない。
    ※ 中身のスライド/フェード自体はスマホでも従来どおり動かす
      （一度無効化したが、ユーザーの指示で復活させた）。 */
-#header-wrapper.kx-pin-show { transform: none !important; transition: none !important; }
-#header-wrapper.kx-pin-hide { transform: translateY(-100%) !important; transition: none !important; }
 
 /* --- モーション軽減設定では無効化 --- */
 @media (prefers-reduced-motion: reduce) {
@@ -8476,42 +8486,14 @@ html[data-mode="light"][data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-o
     }
     if (currentId) kxScrollPos[currentId] = window.scrollY;
     kxCancelRestore();
-    // ★ タブ切り替え中はヘッダー（ログインボタン等）の表示状態を固定する。
-    //   中身の高さ変化でスクロール位置が丸め込まれると、本体のスクロール連動が
-    //   反応してヘッダーがスライドしてしまうため、切り替え前後しばらくは
-    //   切り替え直前の表示状態を強制し、終わったらその状態へ戻す。
+    // ★ ヘッダーは「見やすくするためにスクロール中だけ一時的に隠す」もの。
+    //   タブを切り替えたら、切り替え先のスクロール位置に関係なく常に出す
+    //   （スクロール中のタブへ戻った時に閉じたりしない）。
+    //   切り替え直後のプログラム側スクロール（位置復元・丸め込み）で
+    //   本体の方向判定が反応しないよう、短時間だけ判定を止める。
     var wrap = document.getElementById('header-wrapper');
-    var wasHidden = null;
-    if (wrap) {
-      if (wrap.classList.contains('kx-pin-hide')) wasHidden = true;
-      else if (wrap.classList.contains('kx-pin-show')) wasHidden = false;
-      else wasHidden = wrap.classList.contains('hidden');
-      wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
-      wrap.classList.add(wasHidden ? 'kx-pin-hide' : 'kx-pin-show');
-      clearTimeout(window._kxPinTimer);
-      if (window._kxPinPoll) { clearInterval(window._kxPinPoll); window._kxPinPoll = null; }
-      var pinStart = Date.now();
-      window._kxPinPoll = setInterval(function () {
-        var elapsed = Date.now() - pinStart;
-        var loadingEl = document.getElementById('global-loading');
-        var pillEl = document.getElementById('kx-loading-pill');
-        var busy = (pillEl && pillEl.classList.contains('on')) || (loadingEl && loadingEl.style.display === 'flex');
-        // 最低700msは固定し、その後も読み込みが終わるまで固定を続ける。
-        // ランキングは全件取得で描画が700msより後に来るため、固定が先に切れると
-        // 描画時の高さ変化（スクロール丸め込み）でヘッダーがアニメーションしてしまっていた。
-        if ((elapsed >= 700 && !busy) || elapsed >= 8000) {
-          clearInterval(window._kxPinPoll); window._kxPinPoll = null;
-          wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
-          // ★ 2026-12-11: 一番上にいるなら必ず表示する。
-          //   隠れた状態でタブ切り替え→最上部に復元されると、固定解除時に
-          //   hidden が戻ってしまい、スクロールイベントも起きないため
-          //   ヘッダーが降りてこないバグがあった。
-          if (window.scrollY <= 10) wrap.classList.remove('hidden');
-          else if (wasHidden) wrap.classList.add('hidden');
-          else wrap.classList.remove('hidden');
-        }
-      }, 120);
-    }
+    if (wrap) wrap.classList.remove('hidden');
+    window._kxHeaderSuppressUntil = Date.now() + 350;
     var activeEl = document.querySelector('.tab-content.active');
     var fromIdx = activeEl ? order.indexOf(activeEl.id) : -1;
     var toIdx = order.indexOf(tabId);
@@ -8532,6 +8514,7 @@ html[data-mode="light"][data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-o
     if (targetY > 0) {
       var restoreStart = Date.now();
       kxRestoreTimer = setInterval(function () {
+        window._kxHeaderSuppressUntil = Date.now() + 300;
         var cur = document.querySelector('.tab-content.active');
         if (!cur || cur.id !== tabId) { kxCancelRestore(); return; }
         window.scrollTo(0, targetY);
