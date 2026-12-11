@@ -8502,7 +8502,13 @@ html[data-mode="light"][data-os="android"] .tab-menu.kx-lens-on .tab-button.kx-o
         if ((elapsed >= 700 && !busy) || elapsed >= 8000) {
           clearInterval(window._kxPinPoll); window._kxPinPoll = null;
           wrap.classList.remove('kx-pin-show', 'kx-pin-hide');
-          if (wasHidden) wrap.classList.add('hidden'); else wrap.classList.remove('hidden');
+          // ★ 2026-12-11: 一番上にいるなら必ず表示する。
+          //   隠れた状態でタブ切り替え→最上部に復元されると、固定解除時に
+          //   hidden が戻ってしまい、スクロールイベントも起きないため
+          //   ヘッダーが降りてこないバグがあった。
+          if (window.scrollY <= 10) wrap.classList.remove('hidden');
+          else if (wasHidden) wrap.classList.add('hidden');
+          else wrap.classList.remove('hidden');
         }
       }, 120);
     }
