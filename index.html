@@ -9240,7 +9240,10 @@ img.kx-img-wait { opacity: 0; }
     var empty = document.getElementById('my-favorites-empty');
     if (grid && typeof renderCarGrid === 'function') {
       if (res.cars && res.cars.length) {
-        renderCarGrid('my-favorites-grid', res.cars, false);
+        // ★ メーカーロゴを付けてから描画する（付けないとプレースホルダーになる）
+        var favCars = (typeof enrichCarsWithMakerIcons === 'function')
+          ? await enrichCarsWithMakerIcons(res.cars) : res.cars;
+        renderCarGrid('my-favorites-grid', favCars, false);
         if (empty) empty.style.display = 'none';
         kxRefreshFavoriteButtons();
       } else {
